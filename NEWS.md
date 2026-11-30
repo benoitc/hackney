@@ -1,5 +1,18 @@
 # NEWS
 
+4.12.5 - 2026-11-30
+-------------------
+
+### Changed
+
+- h2 0.19.1 and webtransport 0.5.14.
+
+### Fixed
+
+- WebTransport over HTTP/2: a server that closed the connection while the
+  session was being set up could kill the connecting process. The connect
+  now fails without taking that process down.
+
 4.12.4 - 2026-11-22
 -------------------
 
