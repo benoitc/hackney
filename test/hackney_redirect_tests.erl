@@ -200,6 +200,8 @@ redirect_integration_test_() ->
          %% Issue #711: relative redirect without slash
          {"relative redirect without slash",
           fun test_relative_redirect_without_slash/0},
+         {"query-only redirect keeps the path",
+          fun test_query_only_redirect/0},
          %% Issue #693: redirect to non-standard port preserves Host header
          {"redirect preserves port in Host header",
           fun test_redirect_port_in_host/0},
@@ -236,6 +238,11 @@ test_relative_redirect_without_slash() ->
     {ok, Status, _Headers, _Body} = hackney:request(get, URL, [], <<>>, [{follow_redirect, true}]),
     %% The redirect from /redirect-to to "get" should go to /get
     io:format("Relative redirect result: status=~p~n", [Status]),
+    ?assertEqual(200, Status).
+
+test_query_only_redirect() ->
+    URL = url(<<"/redirect-to?url=", (hackney_url:urlencode(<<"?url=/get">>))/binary>>),
+    {ok, Status, _Headers, _Body} = hackney:request(get, URL, [], <<>>, [{follow_redirect, true}]),
     ?assertEqual(200, Status).
 
 test_redirect_port_in_host() ->
