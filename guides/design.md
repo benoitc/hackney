@@ -103,7 +103,7 @@ verified against one CA or SNI is never reused for another.
 -record(state, {
     name,                    %% Pool name
     max_connections,         %% Warm (idle) connections kept for reuse
-    keepalive_timeout,       %% Max idle time (default 2000ms, max 2000ms)
+    keepalive_timeout,       %% Max idle time (default 2000ms, capped at max_keepalive_timeout)
     prewarm_count,           %% Connections to maintain per host (default 4)
     available = #{},         %% #{Key => [Pid]} - idle connections
     in_use = #{},            %% #{Pid => Key} - checked out connections
@@ -137,7 +137,7 @@ hackney_pool:checkin(PoolInfo, Pid)
 
 ### Keepalive Timeout
 
-Idle connections are closed after `keepalive_timeout` (default and max: 2 seconds). This prevents:
+Idle connections are closed after `keepalive_timeout` (default 2 seconds, max set by `max_keepalive_timeout` application env, default 2000ms). This prevents:
 
 - Stale connections that the server has closed
 - Resource accumulation from unused connections
@@ -523,6 +523,20 @@ hackney_pool:prewarm(default, "api.example.com", 443, 10).
 
 When an SSL connection is checked in and closed (the default, without `ssl_pooling`), the pool still triggers TCP prewarm. This ensures TCP connections are ready for the next HTTPS request to upgrade.
 
+### Keepalive Timeout Ceiling
+
+The `max_keepalive_timeout` application environment setting (milliseconds, default 2000) sets the ceiling for per-connection idle timeout. Each pool's `keepalive_timeout` is clamped to this value. To allow longer idle times:
+
+```erlang
+%% In sys.config or at runtime
+application:set_env(hackney, max_keepalive_timeout, 150000).  %% 150 seconds
+
+%% Then per-pool or per-request keepalive_timeout can be set higher
+hackney_pool:start_pool(mypool, [{timeout, 120000}]).
+```
+
+This setting is read when a pool starts and on each `hackney_pool:set_timeout/2` call.
+
 ## Request Flow
 
 Complete flow for an HTTPS request with pooling:
@@ -649,7 +663,8 @@ hackney_load_regulation:current(Host, Port).
 | Option | Default | Description |
 |--------|---------|-------------|
 | `pool_size` / `max_connections` | 50 | Warm (idle) connections kept for reuse. Concurrency is capped by `max_per_host`; requests above this open overflow connections that close at checkin |
-| `timeout` / `keepalive_timeout` | 2000 | Idle timeout (max 2000ms) |
+| `timeout` / `keepalive_timeout` | 2000 | Idle timeout (clamped to `max_keepalive_timeout`, default 2000ms) |
+| `max_keepalive_timeout` | 2000 | Ceiling for keepalive timeout in milliseconds |
 | `prewarm_count` | 4 | Connections to maintain per host |
 
 ### Request Options
