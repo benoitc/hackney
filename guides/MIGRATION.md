@@ -416,21 +416,25 @@ hackney_pool:host_stats(mypool, "api.example.com", 443).
 %% 2.x
 {hackney, [
     {max_connections, 50},
-    {timeout, 2000},       %% Capped at 2000ms
+    {timeout, 2000},       %% Clamped to max_keepalive_timeout (default 2000ms)
     {prewarm_count, 4}     %% New option
 ]}.
 ```
 
 ### Timeout Capping
 
-Keepalive timeout is now capped at 2000ms (2 seconds). This prevents issues with stale connections and aligns with common server defaults.
+Keepalive timeout is clamped to `max_keepalive_timeout` (default 2000ms). By default this prevents issues with stale connections and aligns with common server defaults. You can raise the ceiling by setting `max_keepalive_timeout` in the application environment.
 
 ```erlang
 %% 1.x - any timeout value
 hackney_pool:start_pool(p, [{timeout, 300000}]).  %% 5 minutes
 
-%% 2.x - capped at 2000ms
-hackney_pool:start_pool(p, [{timeout, 300000}]).  %% Becomes 2000ms
+%% 2.x - clamped to max_keepalive_timeout (default 2000ms)
+hackney_pool:start_pool(p, [{timeout, 300000}]).  %% Becomes 2000ms by default
+
+%% Raise the ceiling
+application:set_env(hackney, max_keepalive_timeout, 300000),
+hackney_pool:start_pool(p, [{timeout, 300000}]).  %% Now 300000ms
 ```
 
 ## Requirements
