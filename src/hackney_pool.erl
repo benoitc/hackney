@@ -100,7 +100,8 @@
 }).
 
 -define(DEFAULT_MAX_CONNECTIONS, 50).
--define(DEFAULT_KEEPALIVE_TIMEOUT, 2000).  % 2 seconds max idle
+-define(DEFAULT_KEEPALIVE_TIMEOUT, 2000).  % default idle time
+-define(MAX_KEEPALIVE_TIMEOUT, hackney_app:get_app_env(max_keepalive_timeout, ?DEFAULT_KEEPALIVE_TIMEOUT)).
 -define(DEFAULT_PREWARM_COUNT, 4).         % Connections to maintain per host
 -define(STOP_CONN_TIMEOUT, 100).           % Max wait for a conn to stop
 -define(PREWARM_CONNECT_TIMEOUT, 5000).    % Dial budget for a prewarm conn
@@ -510,7 +511,7 @@ init([Name, Options]) ->
                   Size ->
                       Size
               end,
-    %% keepalive_timeout: max idle time for pooled connections (capped at 2s)
+    %% keepalive_timeout: max idle time for pooled connections (capped at max_keepalive_timeout, 2s by default)
     %% Also accept 'timeout' for backward compatibility
     RawTimeout = case proplists:get_value(keepalive_timeout, Options) of
                      undefined ->
@@ -518,7 +519,7 @@ init([Name, Options]) ->
                      KT ->
                          KT
                  end,
-    KeepaliveTimeout = min(RawTimeout, ?DEFAULT_KEEPALIVE_TIMEOUT),
+    KeepaliveTimeout = min(RawTimeout, ?MAX_KEEPALIVE_TIMEOUT),
 
     %% prewarm_count: number of TCP connections to maintain per host
     %% Check pool options first, then app env, then default
@@ -756,8 +757,8 @@ handle_cast({set_maxconn, MaxConn}, State) ->
     {noreply, State#state{max_connections=MaxConn}};
 
 handle_cast({set_timeout, NewTimeout}, State) ->
-    %% Cap at 2 seconds
-    Capped = min(NewTimeout, ?DEFAULT_KEEPALIVE_TIMEOUT),
+    %% Cap at max_keepalive_timeout (2 seconds by default)
+    Capped = min(NewTimeout, ?MAX_KEEPALIVE_TIMEOUT),
     {noreply, State#state{keepalive_timeout=Capped}};
 
 handle_cast({prewarm, Host, Port}, #state{prewarm_count=Count}=State) ->
