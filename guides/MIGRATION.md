@@ -131,7 +131,7 @@ end.
 - Clean OTP supervision
 - Automatic cleanup on process exit
 - Per-host connection limits via load regulation
-- TCP-only pooling (SSL connections never pooled)
+- TCP pooling; HTTPS/1.1 pooling is opt-in with `ssl_pooling` (4.3 and later)
 - Connection prewarm for low-latency reuse
 ```
 
@@ -186,15 +186,15 @@ The most significant change is how connection pooling works:
 
 **1.x**: Single global pool with `max_connections` limit shared across all hosts.
 
-**2.x**: Per-host connection limits. Each host gets up to `max_per_host` concurrent connections (default 50). TCP connections are pooled; SSL connections are never pooled.
+**2.x**: Per-host connection limits. Each host gets up to `max_per_host` concurrent connections (default 50), counted across every pool on the node. `max_connections` is now the number of idle connections a pool keeps, not a cap on concurrent requests. TCP connections are pooled; since 4.3, HTTPS/1.1 connections are too when you set `ssl_pooling`. See "Limiting Concurrent Requests" in the [HTTP Guide](http_guide.md).
 
 ```erlang
 %% 1.x - global pool limit
 hackney_pool:start_pool(mypool, [{max_connections, 100}]).  %% 100 total
 
-%% 2.x - per-host limit (100 connections per host)
+%% 2.x and later - max_connections is the idle pool size
 hackney_pool:start_pool(mypool, [{max_connections, 100}]).
-%% Plus request option:
+%% The per-host cap on concurrent requests is a request option:
 hackney:get(URL, [], <<>>, [{pool, mypool}, {max_per_host, 100}]).
 ```
 
@@ -202,11 +202,15 @@ hackney:get(URL, [], <<>>, [{pool, mypool}, {max_per_host, 100}]).
 
 **1.x**: SSL connections were pooled and reused.
 
-**2.x**: SSL connections are never pooled. Each HTTPS request either:
+**2.x**: SSL connections are not pooled by default. Each HTTPS request either:
 - Gets a TCP connection from pool and upgrades to SSL
 - Creates a new connection with SSL
 
-This is a security improvement - SSL session state is never shared.
+**4.3 and later**: set `{ssl_pooling, true}` (per request or as an application env) to pool HTTPS/1.1 connections. They are keyed by their TLS options, so only requests with identical `ssl_options` share one.
+
+```erlang
+hackney:get(URL, [], <<>>, [{ssl_pooling, true}]).
+```
 
 ### Connection Prewarm
 
@@ -360,12 +364,12 @@ hackney_pool:start_pool(mypool, [{max_connections, 50}]),
 hackney:get(URL, [], <<>>, [{pool, mypool}]).
 
 %% 2.x - same API works, but behavior differs:
-%% - max_connections is now per pool, not global limit
-%% - Add max_per_host for per-host limiting
+%% - max_connections is the number of idle connections kept, per pool
+%% - max_per_host caps concurrent requests per host, node-wide
 hackney_pool:start_pool(mypool, [
-    {max_connections, 100},    %% Pool capacity
+    {max_connections, 100},    %% Idle connections kept for reuse
     {prewarm_count, 4},        %% Warm connections per host
-    {timeout, 2000}            %% Keepalive timeout (max 2s)
+    {timeout, 2000}            %% Keepalive timeout (max 2s unless max_keepalive_timeout is raised)
 ]),
 hackney:get(URL, [], <<>>, [
     {pool, mypool},
@@ -382,7 +386,8 @@ If you were using a large global pool for high concurrency:
 %% 1.x - 1000 connections shared across all hosts
 hackney_pool:start_pool(bigpool, [{max_connections, 1000}]).
 
-%% 2.x - 100 connections per host (better isolation)
+%% 2.x and later - concurrency is capped per host by max_per_host;
+%% max_connections only bounds the idle connections kept
 hackney_pool:start_pool(bigpool, [{max_connections, 1000}]),
 hackney:get(URL, [], <<>>, [
     {pool, bigpool},
