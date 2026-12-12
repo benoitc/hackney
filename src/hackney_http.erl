@@ -264,6 +264,7 @@ parse_request_line(#hparser{buffer=Buf}=St) ->
 parse_method(<< C, Rest/bits >>, St, Acc) ->
   case C of
     $\r ->  {error, bad_request};
+    $\n ->  {error, bad_request};
     $\s -> parse_uri(Rest, St, Acc);
     _ -> parse_method(Rest, St, << Acc/binary, C >>)
   end.
@@ -278,6 +279,7 @@ parse_uri(Buffer, St, Method) ->
 parse_uri_path(<< C, Rest/bits >>, St, Method, Acc) ->
   case C of
     $\r -> {error, bad_request};
+    $\n -> {error, bad_request};
     $\s -> parse_version(Rest, St, Method, Acc);
     _ -> parse_uri_path(Rest, St, Method, << Acc/binary, C >>)
   end.
@@ -285,21 +287,24 @@ parse_uri_path(<< C, Rest/bits >>, St, Method, Acc) ->
 parse_version(<< "HTTP/", High, ".", Low, Rest0/binary >>, St, Method, URI)
   when High >= $0, High =< $9, Low >= $0, Low =< $9 ->
   Version = { High -$0, Low - $0},
-  Rest = case Rest0 of
-           <<"\r\n", Rest1/binary>> ->
-             Rest1;
-           <<"\n", Rest1/binary>> ->
-             Rest1
-         end,
+  case Rest0 of
+    <<"\r\n", Rest/binary>> ->
+      request_line(Method, URI, Version, St#hparser{buffer=Rest});
+    <<"\n", Rest/binary>> ->
+      request_line(Method, URI, Version, St#hparser{buffer=Rest});
+    _ ->
+      {error, bad_request}
+  end;
+parse_version(_, _, _, _) ->
+  {error, bad_request}.
+
+request_line(Method, URI, Version, St) ->
   NState = St#hparser{type=request,
     version=Version,
     method=Method,
     state=on_header,
-    buffer=Rest,
     partial_headers=[]},
-  {request, Method, URI, Version, NState};
-parse_version(_, _, _, _) ->
-  {error, bad_request}.
+  {request, Method, URI, Version, NState}.
 
 %% @doc fetch all headers
 parse_headers(#hparser{}=St) ->
