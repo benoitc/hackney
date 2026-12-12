@@ -46,6 +46,31 @@ parse_request_error_too_many_newlines_test() ->
 	St = #hparser{max_empty_lines = 0},
 	{error, bad_request} = hackney_http:execute(St, Request).
 
+%% Issues #1052, #1053 and #1054: a malformed first line is an error, not a crash
+parse_request_malformed_first_line_test_() ->
+	Lines = [
+		%% something else than a line end after the version
+		<<"POST / HTTP/1.1Host: example.com\r\n">>,
+		%% no space
+		<<"GET\n">>,
+		<<"GET\n\n">>,
+		<<"GET\n/ HTTP/1.1\r\n">>,
+		%% cut short in the path
+		<<"GET /\n">>,
+		<<"GET /\n\n">>,
+		<<"GET /\nindex HTTP/1.1\r\n">>
+	],
+	[{lists:flatten(io_lib:format("~p ~p", [Type, Line])),
+	  ?_assertEqual({error, bad_request},
+	                hackney_http:execute(hackney_http:parser(Type), Line))}
+	 || Type <- [[], [request]], Line <- Lines].
+
+%% The same line ends are valid in a response with no reason phrase
+parse_response_without_reason_test() ->
+	[?assertMatch({response, {1,1}, 200, <<>>, _},
+	              hackney_http:execute(hackney_http:parser(), Response))
+	 || Response <- [<<"HTTP/1.1 200\n\n">>, <<"HTTP/1.1 200\r\n\r\n">>]].
+
 parse_chunked_response_crlf_test() ->
 	P0 = hackney_http:parser([response]),
 	{_, _, _, _, P1} = hackney_http:execute(P0, <<"HTTP/1.1 200 OK\r\n">>),
