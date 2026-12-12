@@ -111,10 +111,6 @@ serve(Sock) ->
     case read_request(Sock, <<>>) of
         {ok, Path} ->
             case gen_tcp:send(Sock, response(Path)) of
-                ok when Path =:= <<"/204body">> ->
-                    %% Misbehaving server: it declared a body on a 204 and the client
-                    %% is expected to drop the connection.
-                    serve(Sock);
                 ok -> serve(Sock);
                 {error, _} -> ok
             end;
@@ -136,8 +132,4 @@ read_request(Sock, Acc) ->
             end
     end.
 
-response(<<"/204">>) -> <<"HTTP/1.1 204 No Content\r\n\r\n">>;
-response(<<"/304">>) -> <<"HTTP/1.1 304 Not Modified\r\n\r\n">>;
-response(<<"/204cl0">>) -> <<"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n">>;
-response(<<"/204body">>) -> <<"HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\nhello">>;
 response(<<"/200">>) -> <<"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok">>.

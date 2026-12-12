@@ -531,11 +531,13 @@ The `max_keepalive_timeout` application environment setting (milliseconds, defau
 %% In sys.config or at runtime
 application:set_env(hackney, max_keepalive_timeout, 150000).  %% 150 seconds
 
-%% Then per-pool or per-request keepalive_timeout can be set higher
+%% Then a pool's keepalive_timeout can be set higher
 hackney_pool:start_pool(mypool, [{timeout, 120000}]).
 ```
 
 This setting is read when a pool starts and on each `hackney_pool:set_timeout/2` call.
+
+Keep the ceiling below the server's own idle timeout. Otherwise a request can go out on a connection the server is closing at that moment.
 
 ## Request Flow
 
