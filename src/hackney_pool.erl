@@ -350,7 +350,18 @@ delete_h3_session(Host, Port, Transport, Options) ->
 get_stats(Pool) ->
     gen_server:call(find_pool(Pool), stats).
 
-%% @doc start a pool
+%% @doc Start the pool `Name'. Options:
+%% <ul>
+%% <li>`{max_connections, N}' (or `pool_size'): idle connections kept for
+%% reuse, default 50. It does not cap concurrent requests: when every
+%% connection is busy, a request opens an extra one, closed when it is done.
+%% To cap concurrent requests to a host, pass the `max_per_host' request
+%% option (see the HTTP guide, "Limiting Concurrent Requests").</li>
+%% <li>`{timeout, Ms}' (or `keepalive_timeout'): how long an idle connection
+%% stays in the pool, default and maximum 2000.</li>
+%% <li>`{prewarm_count, N}': TCP connections the pool opens ahead for a
+%% host once it has been used, default 4.</li>
+%% </ul>
 start_pool(Name, Options) ->
     case find_pool(Name, Options) of
         Pid when is_pid(Pid) ->

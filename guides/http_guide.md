@@ -302,11 +302,63 @@ hackney:get(URL).  %% Uses default pool
 
 ```erlang
 hackney_pool:start_pool(my_api, [
-    {max_connections, 100},
-    {timeout, 150000}
+    {max_connections, 100},  %% idle connections kept for reuse
+    {timeout, 2000}          %% idle time before one is closed, max 2000 ms
 ]),
 hackney:get(URL, [], <<>>, [{pool, my_api}]).
 ```
+
+### Limiting Concurrent Requests
+
+You need this when a server must not see more than a given number of
+requests from you at once. A pool's `max_connections` does not do that; the
+`max_per_host` request option does.
+
+`max_connections` is the number of idle connections the pool keeps for
+reuse. When every connection is busy, a request still opens a new one, which
+closes when the request is done instead of going back to the pool:
+
+```erlang
+%% Keeps up to 10 idle connections. Does not cap concurrent requests.
+hackney_pool:start_pool(my_api, [{max_connections, 10}]).
+```
+
+To cap concurrent requests to a host, pass `max_per_host` with each request.
+A request over the cap waits for a free slot for up to `checkout_timeout`
+milliseconds (default: `connect_timeout`, 8000 ms), then returns
+`{error, checkout_timeout}`. It was never sent, so you can retry it:
+
+```erlang
+Opts = [{pool, my_api}, {max_per_host, 10}, {checkout_timeout, 2000}],
+case hackney:get(URL, [], <<>>, Opts) of
+    {ok, Status, Headers, Body} -> ok;
+    {error, checkout_timeout} -> busy   %% 10 requests still running after 2 s
+end.
+```
+
+Notes:
+
+- The default `max_per_host` is 50.
+- The count is per host and port for the whole node: every pool and every
+  process sending to `api.example.com:443` shares it. The host is taken as
+  written in the URL, case ignored, so a host name and its IP address are
+  counted apart.
+- Each request checks the count against its own `max_per_host`. Give every
+  request to a host the same value: a request with a higher value goes out
+  while requests with a lower one wait.
+- A request holds its slot until its connection goes back to the pool: once
+  you have read the whole body, or called `hackney:close/1`. A connection
+  from `hackney:connect/4` holds its slot until you close it. If your process
+  dies, its connection closes and the slot is released.
+- Requests with `{pool, false}` are not counted and not capped.
+- HTTPS/1.1 requests are counted like HTTP ones, with or without
+  `ssl_pooling`.
+- HTTP/2: the connection takes one slot when it opens and keeps it until it
+  closes. Requests sharing it take no slot; the server's stream limit caps
+  them instead (see "At the Server's Stream Limit" in the
+  [HTTP/2 guide](http2_guide.md)).
+- HTTP/3: connections and requests are not counted, and `max_per_host` does
+  not apply. The server's stream limit caps requests as for HTTP/2.
 
 ### Pooling HTTPS Connections
 

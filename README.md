@@ -102,9 +102,12 @@ Connections are pooled by default. Configure pools for different use cases:
 %% Use default pool
 hackney:get(URL).
 
-%% Named pool with custom settings
+%% Named pool keeping up to 100 idle connections for reuse
 hackney_pool:start_pool(api_pool, [{max_connections, 100}]),
 hackney:get(URL, [], <<>>, [{pool, api_pool}]).
+
+%% Cap concurrent requests to one host (default 50, node-wide)
+hackney:get(URL, [], <<>>, [{pool, api_pool}, {max_per_host, 10}]).
 
 %% No pooling for one-off requests
 hackney:get(URL, [], <<>>, [{pool, false}]).
