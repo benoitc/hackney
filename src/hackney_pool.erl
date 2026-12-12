@@ -101,7 +101,6 @@
 
 -define(DEFAULT_MAX_CONNECTIONS, 50).
 -define(DEFAULT_KEEPALIVE_TIMEOUT, 2000).  % default idle time
--define(MAX_KEEPALIVE_TIMEOUT, hackney_app:get_app_env(max_keepalive_timeout, ?DEFAULT_KEEPALIVE_TIMEOUT)).
 -define(DEFAULT_PREWARM_COUNT, 4).         % Connections to maintain per host
 -define(STOP_CONN_TIMEOUT, 100).           % Max wait for a conn to stop
 -define(PREWARM_CONNECT_TIMEOUT, 5000).    % Dial budget for a prewarm conn
@@ -359,7 +358,8 @@ get_stats(Pool) ->
 %% To cap concurrent requests to a host, pass the `max_per_host' request
 %% option (see the HTTP guide, "Limiting Concurrent Requests").</li>
 %% <li>`{timeout, Ms}' (or `keepalive_timeout'): how long an idle connection
-%% stays in the pool, default and maximum 2000.</li>
+%% stays in the pool, default 2000. It is capped by the
+%% `max_keepalive_timeout' application env, 2000 by default.</li>
 %% <li>`{prewarm_count, N}': TCP connections the pool opens ahead for a
 %% host once it has been used, default 4.</li>
 %% </ul>
@@ -530,7 +530,7 @@ init([Name, Options]) ->
                      KT ->
                          KT
                  end,
-    KeepaliveTimeout = min(RawTimeout, ?MAX_KEEPALIVE_TIMEOUT),
+    KeepaliveTimeout = min(RawTimeout, max_keepalive_timeout()),
 
     %% prewarm_count: number of TCP connections to maintain per host
     %% Check pool options first, then app env, then default
@@ -769,7 +769,7 @@ handle_cast({set_maxconn, MaxConn}, State) ->
 
 handle_cast({set_timeout, NewTimeout}, State) ->
     %% Cap at max_keepalive_timeout (2 seconds by default)
-    Capped = min(NewTimeout, ?MAX_KEEPALIVE_TIMEOUT),
+    Capped = min(NewTimeout, max_keepalive_timeout()),
     {noreply, State#state{keepalive_timeout=Capped}};
 
 handle_cast({prewarm, Host, Port}, #state{prewarm_count=Count}=State) ->
@@ -1563,6 +1563,11 @@ do_prewarm(Key, Count, State) ->
         false ->
             State
     end.
+
+%% @private Ceiling on a pool's keepalive_timeout: the max_keepalive_timeout
+%% application env, read when the pool starts and on set_timeout/2.
+max_keepalive_timeout() ->
+    hackney_app:get_app_env(max_keepalive_timeout, ?DEFAULT_KEEPALIVE_TIMEOUT).
 
 %% @private Mark a host as activated for prewarm
 activate_host(Key, #state{activated_hosts=Activated}=State) ->

@@ -308,6 +308,28 @@ hackney_pool:start_pool(my_api, [
 hackney:get(URL, [], <<>>, [{pool, my_api}]).
 ```
 
+### Keeping Idle Connections Longer
+
+A pooled connection idle for more than 2000 ms is closed, whatever `timeout`
+you give the pool. If you call a server less often than that, every request
+opens a new connection. To keep them longer, raise the ceiling with the
+`max_keepalive_timeout` application env before you start the pool:
+
+```erlang
+application:set_env(hackney, max_keepalive_timeout, 60000),
+hackney_pool:start_pool(poller, [{timeout, 30000}]).
+```
+
+Notes:
+
+- The ceiling is read when a pool starts and on `hackney_pool:set_timeout/2`.
+  Set it in `sys.config` to have it in place for every pool.
+- The default pool takes its `timeout` from the `timeout` application env,
+  150000 by default, so raising the ceiling alone keeps its idle connections
+  for as long as the ceiling.
+- Keep the pool's `timeout` below the server's own idle timeout. Otherwise a
+  request can go out on a connection the server is closing at that moment.
+
 ### Limiting Concurrent Requests
 
 You need this when a server must not see more than a given number of

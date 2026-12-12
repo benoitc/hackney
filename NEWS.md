@@ -1,5 +1,15 @@
 # NEWS
 
+Unreleased
+----------
+
+### Added
+
+- Pooled connections can now stay idle longer than 2 seconds: set the
+  `max_keepalive_timeout` application env to raise that ceiling. A client
+  that calls a server less often than every 2 seconds no longer opens a new
+  connection for each call. The default is unchanged (#1049).
+
 4.12.5 - 2026-11-30
 -------------------
 
