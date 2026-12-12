@@ -43,7 +43,9 @@ fresh_given_back(Srv, Opts) ->
 
 reused_given_back(Srv, Opts) ->
     {ok, 200, _, <<"ok">>} = hackney:get(url(Srv), [], <<>>, Opts),
-    ?assertEqual(1, free_count(Opts)),
+    %% The conn goes back to the pool by an async checkin, which can still be
+    %% on its way when get/4 returns.
+    ok = wait_until(fun() -> free_count(Opts) =:= 1 end),
     {ok, Conn} = hackney:connect(url(Srv), Opts),
     %% The pooled conn was handed out, no new socket was dialed.
     ?assertEqual(0, free_count(Opts)),
