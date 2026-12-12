@@ -454,7 +454,16 @@ stream_loop(ConnPid) ->
 hackney:close(ConnPid).
 ```
 
-A connection from a pool stays yours between requests; it does not go back to the pool after each response. `hackney:close/1` returns it to the pool when it can be reused, and closes it otherwise. A pooled HTTP/2 connection is shared with other callers: `hackney:close/1` only resets your own streams on it.
+A connection from a pool stays yours until you close it; it does not go back to the pool after each response. `hackney:close/1` returns it to the pool when it can be reused, and closes it otherwise. A pooled HTTP/2 connection is shared with other callers: `hackney:close/1` only resets your own streams on it.
+
+Before your first request, the connection waits as long as you need. Between two requests, an idle HTTP/1.1 connection is closed once it has been idle for the pool's `keepalive_timeout` (2000 ms unless you raise `max_keepalive_timeout`, see "Keeping Idle Connections Longer"). The next request on it then returns `{error, closed}`; open a new connection:
+
+```erlang
+case hackney:send_request(Conn, {get, <<"/next">>, [], <<>>}) of
+    {ok, Status, Headers, Conn} -> ok;
+    {error, closed} -> {ok, Conn2} = hackney:connect(URL, [{pool, my_api}])
+end.
+```
 
 ### Hand the Connection to Another Process
 

@@ -143,6 +143,10 @@ Idle connections are closed after `keepalive_timeout` (default 2 seconds, max se
 - Resource accumulation from unused connections
 - Issues with server-side connection limits
 
+The timer runs only while a connection is idle. It starts when a response is done or the pool takes the connection back. It is off from checkout, and from a fresh dial or TLS upgrade, until the first request on the connection. So a connection you hold with `hackney:connect` waits as long as you need before its first request, but is idle, and timed, between two requests.
+
+If you change this rule, read the `connected(enter, ...)` clause of `hackney_conn` first, then run `hackney_pool_checkout_idle_tests`, `hackney_pool_held_idle_tests` and `hackney_conn_upgrade_idle_tests`. The ceiling on `keepalive_timeout` is described under [Keepalive Timeout Ceiling](#keepalive-timeout-ceiling).
+
 ## Load Regulation (hackney_load_regulation)
 
 Per-host connection limits prevent overwhelming individual servers. This uses an **ETS counting semaphore** pattern for lock-free concurrent access.

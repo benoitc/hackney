@@ -1,7 +1,7 @@
 # NEWS
 
-Unreleased
-----------
+4.13.0 - 2026-12-12
+-------------------
 
 ### Added
 
@@ -9,6 +9,31 @@ Unreleased
   `max_keepalive_timeout` application env to raise that ceiling. A client
   that calls a server less often than every 2 seconds no longer opens a new
   connection for each call. The default is unchanged (#1049).
+- WebSocket: `hackney:ws_connect/2` now takes the `max_frame_size` and
+  `max_message_size` limits, so a client can lower them, for example on a
+  device with little memory (#1039).
+
+### Fixed
+
+- HTTP/1.1: a 204 or 304 response closed its connection. A client polling an
+  endpoint that answers 204 opened a new connection for every request and
+  could run out of local ports. The connection is now reused, unless the
+  server declared a body on the response (#1048).
+- Redirects: a `Location` holding only a query, such as `?page=2`, dropped the
+  last segment of the path. The path is now kept (#1050).
+- WebSocket in `{active, once}` mode: a message larger than one network read
+  never arrived and the connection stalled. It is now delivered once complete
+  (#1040).
+- The HTTP parser crashed on some malformed request lines instead of returning
+  an error. It now returns `{error, bad_request}` (#1052, #1053, #1054).
+
+### Documentation
+
+- The HTTP guide explains what limits concurrent requests: `max_connections`
+  is the number of idle connections a pool keeps, and `max_per_host` caps
+  concurrent requests per host across the node.
+- The HTTP guide says when a held pooled connection is closed for being idle,
+  and the migration guide no longer says HTTPS connections are never pooled.
 
 4.12.5 - 2026-11-30
 -------------------
