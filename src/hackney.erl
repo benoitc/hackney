@@ -1710,6 +1710,9 @@ parse_path_qs(PathLike) ->
   end.
 
 %% @private Merge a relative path with a base path per RFC 3986 Section 5.2.3
+merge_paths(BasePath, <<>>) ->
+  %% Empty reference path ("?q=1") keeps the base path (RFC 3986 Section 5.2.2)
+  BasePath;
 merge_paths(BasePath, RelPath) when is_binary(BasePath), is_binary(RelPath) ->
   case BasePath of
     <<>> ->
