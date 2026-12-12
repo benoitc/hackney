@@ -1,5 +1,15 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/3: `hackney_h3:request/5` resolved redirect locations its own way, so a
+  location holding only a query, such as `?page=2`, or starting with `//`, led
+  to the wrong URL. It now follows redirects to the same URL as
+  `hackney:request`.
+
 4.13.0 - 2026-12-12
 -------------------
 

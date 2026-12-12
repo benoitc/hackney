@@ -15,6 +15,8 @@
 %%%   GET /large             200, a 64 KiB body sent in 16 DATA frames
 %%%   GET /redirect/N        302 to /redirect/N-1; /redirect/0 is 200
 %%%   GET /status/N          status N; a 3xx carries location: /
+%%%   GET /query             302 to ?done, a query-only location
+%%%   GET /query?done        200 text/plain "query kept"
 %%%   GET /headers           200 text/plain, the request headers it received,
 %%%                          one "name: value" per line, sorted
 %%%   GET /reset             200 and part of a body, then resets the stream
@@ -165,6 +167,11 @@ handle(Conn, StreamId, <<"GET">>, <<"/redirect/", N/binary>>, _Headers) ->
             Location = <<"/redirect/", (integer_to_binary(Count - 1))/binary>>,
             respond(Conn, StreamId, 302, [{<<"location">>, Location}], <<>>)
     end;
+handle(Conn, StreamId, <<"GET">>, <<"/query">>, _Headers) ->
+    respond(Conn, StreamId, 302, [{<<"location">>, <<"?done">>}], <<>>);
+handle(Conn, StreamId, <<"GET">>, <<"/query?done">>, _Headers) ->
+    respond(Conn, StreamId, 200, [{<<"content-type">>, <<"text/plain">>}],
+            <<"query kept">>);
 handle(Conn, StreamId, <<"GET">>, <<"/status/", N/binary>>, _Headers) ->
     Status = binary_to_integer(N),
     Headers = case Status >= 300 andalso Status < 400 of

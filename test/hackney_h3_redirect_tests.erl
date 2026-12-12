@@ -334,13 +334,19 @@ integration_test_() ->
          {"H3 request with custom headers", fun test_h3_request_custom_headers/1},
          {"H3 request with follow_redirect=true", fun test_h3_follow_redirect/1},
          {"H3 redirect without following returns 3xx", fun test_h3_no_follow_redirect/1},
-         {"H3 max_redirect limit works", fun test_h3_max_redirect/1}
+         {"H3 max_redirect limit works", fun test_h3_max_redirect/1},
+         {"H3 query-only redirect keeps the path", fun test_h3_query_only_redirect/1}
      ])}.
 
 test_h3_follow_redirect(Server) ->
     %% Two hops, both followed, end on the 200.
     ?assertMatch({ok, 200, _, <<"redirected">>},
                  h3_request(Server, <<"/redirect/2">>, #{follow_redirect => true})).
+
+test_h3_query_only_redirect(Server) ->
+    %% "?done" from /query resolves to /query?done (RFC 3986 Section 5.2.2).
+    ?assertMatch({ok, 200, _, <<"query kept">>},
+                 h3_request(Server, <<"/query">>, #{follow_redirect => true})).
 
 test_h3_no_follow_redirect(Server) ->
     {ok, Status, Headers, _Body} =

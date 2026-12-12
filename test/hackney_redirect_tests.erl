@@ -134,55 +134,15 @@ empty_path_test_() ->
          end}
     ].
 
-%% Helper function that mirrors hackney.erl's resolve_redirect_url
-resolve_redirect_url(CurrentURL, Location) when is_binary(Location) ->
-    case Location of
-        <<"http://", _/binary>> -> hackney_url:parse_url(Location);
-        <<"https://", _/binary>> -> hackney_url:parse_url(Location);
-        <<"//", _/binary>> ->
-            Scheme = CurrentURL#hackney_url.scheme,
-            SchemePrefix = atom_to_binary(Scheme, utf8),
-            hackney_url:parse_url(<<SchemePrefix/binary, ":", Location/binary>>);
-        <<"/", _/binary>> ->
-            {Path, Qs} = parse_path_qs(Location),
-            CurrentURL#hackney_url{path = Path, qs = Qs};
-        _ ->
-            {RelPath, Qs} = parse_path_qs(Location),
-            CurrentPath = CurrentURL#hackney_url.path,
-            NewPath = merge_paths(CurrentPath, RelPath),
-            CurrentURL#hackney_url{path = NewPath, qs = Qs}
-    end.
+%% RFC 3986 Section 5.4.1: "?y" keeps the base path
+query_only_reference_test() ->
+    BaseURL = hackney_url:parse_url(<<"https://example.com/dir/start?old=1">>),
+    Result = resolve_redirect_url(BaseURL, <<"?page=2">>),
+    ?assertEqual(<<"/dir/start">>, Result#hackney_url.path),
+    ?assertEqual(<<"page=2">>, Result#hackney_url.qs).
 
-parse_path_qs(PathLike) ->
-    case binary:split(PathLike, <<"?">>) of
-        [Path] -> {Path, <<>>};
-        [Path, Qs] -> {Path, Qs}
-    end.
-
-merge_paths(BasePath, RelPath) when is_binary(BasePath), is_binary(RelPath) ->
-    case BasePath of
-        <<>> -> <<"/", RelPath/binary>>;
-        <<"/">> -> <<"/", RelPath/binary>>;
-        _ ->
-            BaseDir = base_directory(BasePath),
-            iolist_to_binary([BaseDir, RelPath])
-    end.
-
-base_directory(Path) ->
-    case find_last_slash(Path) of
-        -1 -> <<>>;
-        Pos -> binary:part(Path, 0, Pos + 1)
-    end.
-
-find_last_slash(Bin) ->
-    find_last_slash(Bin, byte_size(Bin) - 1).
-
-find_last_slash(_Bin, Pos) when Pos < 0 -> -1;
-find_last_slash(Bin, Pos) ->
-    case binary:at(Bin, Pos) of
-        $/ -> Pos;
-        _ -> find_last_slash(Bin, Pos - 1)
-    end.
+resolve_redirect_url(CurrentURL, Location) ->
+    hackney_url:resolve_redirect(CurrentURL, Location).
 
 %% =============================================================================
 %% Integration tests for redirect following
