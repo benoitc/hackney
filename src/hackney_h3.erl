@@ -187,8 +187,9 @@ handle_redirect(_Status, _RespHeaders, _RespBody, _Method, _Url, _Headers, _Body
 handle_redirect(Status, RespHeaders, _RespBody, Method, Url, Headers, Body, Opts, true, MaxRedirect, RedirectCount) ->
     case get_redirect_location(RespHeaders) of
         {ok, Location} ->
-            %% Resolve Location to absolute URL
-            NewUrl = resolve_redirect_url(Location, Url),
+            %% Resolve Location the same way hackney:request/5 does
+            NewUrl = hackney_url:unparse_url(
+                       hackney_url:resolve_redirect(hackney_url:parse_url(Url), Location)),
             %% Determine new method based on status code
             NewMethod = redirect_method(Status, Method),
             %% Clear body for POST->GET redirects
@@ -242,48 +243,6 @@ drop_credential_headers(Headers) ->
 to_bin(B) when is_binary(B) -> B;
 to_bin(L) when is_list(L) -> list_to_binary(L);
 to_bin(A) when is_atom(A) -> atom_to_binary(A, utf8).
-
-%% @private Resolve redirect URL relative to original URL
-resolve_redirect_url(Location, OriginalUrl) when is_binary(Location) ->
-    case Location of
-        <<"http://", _/binary>> -> Location;
-        <<"https://", _/binary>> -> Location;
-        <<"/", _/binary>> ->
-            %% Absolute path - use original scheme, host, port
-            #hackney_url{scheme = Scheme, host = Host, port = Port} = hackney_url:parse_url(OriginalUrl),
-            SchemeBin = atom_to_binary(Scheme),
-            HostBin = list_to_binary(Host),
-            case {Scheme, Port} of
-                {https, 443} -> <<SchemeBin/binary, "://", HostBin/binary, Location/binary>>;
-                {http, 80} -> <<SchemeBin/binary, "://", HostBin/binary, Location/binary>>;
-                _ ->
-                    PortBin = integer_to_binary(Port),
-                    <<SchemeBin/binary, "://", HostBin/binary, ":", PortBin/binary, Location/binary>>
-            end;
-        _ ->
-            %% Relative path
-            #hackney_url{scheme = Scheme, host = Host, port = Port, path = BasePath} = hackney_url:parse_url(OriginalUrl),
-            SchemeBin = atom_to_binary(Scheme),
-            HostBin = list_to_binary(Host),
-            %% Get directory of base path
-            BaseDir = case binary:split(BasePath, <<"/">>, [global, trim]) of
-                [] -> <<"/">>;
-                Parts ->
-                    DirParts = lists:droplast(Parts),
-                    case DirParts of
-                        [] -> <<"/">>;
-                        _ -> iolist_to_binary(["/", lists:join("/", DirParts), "/"])
-                    end
-            end,
-            FullPath = <<BaseDir/binary, Location/binary>>,
-            case {Scheme, Port} of
-                {https, 443} -> <<SchemeBin/binary, "://", HostBin/binary, FullPath/binary>>;
-                {http, 80} -> <<SchemeBin/binary, "://", HostBin/binary, FullPath/binary>>;
-                _ ->
-                    PortBin = integer_to_binary(Port),
-                    <<SchemeBin/binary, "://", HostBin/binary, ":", PortBin/binary, FullPath/binary>>
-            end
-    end.
 
 %% @private Determine HTTP method after redirect
 %% 301, 302, 303: POST/PUT/DELETE -> GET (de facto standard)
