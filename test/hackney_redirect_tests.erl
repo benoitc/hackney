@@ -141,6 +141,14 @@ query_only_reference_test() ->
     ?assertEqual(<<"/dir/start">>, Result#hackney_url.path),
     ?assertEqual(<<"page=2">>, Result#hackney_url.qs).
 
+fragment_reference_test() ->
+    BaseURL = hackney_url:parse_url(<<"https://example.com/dir/start">>),
+    Path = resolve_redirect_url(BaseURL, <<"/new#frag">>),
+    ?assertEqual(<<"/new">>, Path#hackney_url.path),
+    ?assertEqual(<<"frag">>, Path#hackney_url.fragment),
+    Query = resolve_redirect_url(BaseURL, <<"new?x=1#frag">>),
+    ?assertEqual(<<"x=1">>, Query#hackney_url.qs).
+
 resolve_redirect_url(CurrentURL, Location) ->
     hackney_url:resolve_redirect(CurrentURL, Location).
 

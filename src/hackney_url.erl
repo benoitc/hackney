@@ -294,22 +294,27 @@ resolve_redirect(CurrentURL, Location) when is_binary(Location) ->
       parse_url(<<SchemePrefix/binary, ":", Location/binary>>);
     <<"/", _/binary>> ->
       %% Absolute-path reference - parse query string from Location
-      {Path, Qs} = parse_path_qs(Location),
-      CurrentURL#hackney_url{path = Path, qs = Qs};
+      {Path, Qs, Fragment} = parse_path_qs(Location, CurrentURL#hackney_url.fragment),
+      CurrentURL#hackney_url{path = Path, qs = Qs, fragment = Fragment};
     _ ->
       %% Relative-path reference (RFC 3986 Section 5.2.3)
       %% Parse query string from Location first
-      {RelPath, Qs} = parse_path_qs(Location),
+      {RelPath, Qs, Fragment} = parse_path_qs(Location, CurrentURL#hackney_url.fragment),
       CurrentPath = CurrentURL#hackney_url.path,
       NewPath = merge_paths(CurrentPath, RelPath),
-      CurrentURL#hackney_url{path = NewPath, qs = Qs}
+      CurrentURL#hackney_url{path = NewPath, qs = Qs, fragment = Fragment}
   end.
 
-%% @private Parse path and query string from a path-like string
-parse_path_qs(PathLike) ->
-  case binary:split(PathLike, <<"?">>) of
-    [Path] -> {Path, <<>>};
-    [Path, Qs] -> {Path, Qs}
+%% @private Parse path, query string and fragment from a path-like string,
+%% keeping the current fragment when it has none
+parse_path_qs(PathLike, CurrentFragment) ->
+  {PathQs, Fragment} = case binary:split(PathLike, <<"#">>) of
+    [PathQs0] -> {PathQs0, CurrentFragment};
+    [PathQs0, Fragment0] -> {PathQs0, Fragment0}
+  end,
+  case binary:split(PathQs, <<"?">>) of
+    [Path] -> {Path, <<>>, Fragment};
+    [Path, Qs] -> {Path, Qs, Fragment}
   end.
 
 %% @private Merge a relative path with a base path per RFC 3986 Section 5.2.3
