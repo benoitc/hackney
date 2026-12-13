@@ -1,5 +1,23 @@
 # NEWS
 
+4.13.3 - 2026-12-13
+-------------------
+
+### Changed
+
+- h2 0.20.0 and webtransport 0.5.16.
+
+### Fixed
+
+- HTTP/2: connecting over TLS to an IP address sent that address as the
+  TLS server name, which TLS does not allow, so a strict server or proxy
+  could refuse the connection. No server name is sent for an address now,
+  and the server certificate is still checked against it. Connecting to
+  an IPv6 address over HTTP/2 now works.
+- WebTransport over HTTP/2: the same fix applies to `wt_connect` to an IP
+  address. A GOAWAY from the server is no longer ignored: the session
+  drains as it does over HTTP/3.
+
 4.13.2 - 2026-12-13
 -------------------
 
