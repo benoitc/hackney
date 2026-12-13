@@ -1,5 +1,31 @@
 # NEWS
 
+4.13.2 - 2026-12-13
+-------------------
+
+### Changed
+
+- quic 3.4.0 and webtransport 0.5.15.
+
+### Fixed
+
+- Redirects: a relative `Location` with a fragment, such as `/new#frag`,
+  sent the fragment to the server as part of the path (`/new%23frag`), so
+  the request usually failed with a 404. The fragment is now kept out of
+  the request (#1065).
+- HTTP/3: a server could make a connection hold an unbounded amount of
+  memory with partial frames, malformed header compression data or a
+  flood of session tickets. These are now bounded or refused.
+- HTTP/3: extended CONNECT, used by WebSocket over HTTP/3, followed the
+  client's own setting instead of the server's, so it could be sent to a
+  server that refused it. It now follows the server.
+- HTTP/3: a resumption ticket could be offered to a different server
+  than the one that issued it. It is now offered only to that server.
+- HTTP/3: a packet that failed to decrypt during the handshake could end
+  the connection and the process that opened it. It is now dropped.
+- WebTransport: small datagrams sent together now share packets instead
+  of each taking one, so a burst loses less to packet loss.
+
 4.13.1 - 2026-12-12
 -------------------
 
