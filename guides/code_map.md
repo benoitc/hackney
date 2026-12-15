@@ -27,12 +27,12 @@ so `hackney_pool` below means `test/hackney_pool_tests.erl`.
 | Concept | Modules | Tests |
 |---------|---------|-------|
 | Public API | `hackney` | `hackney_integration`, `hackney_query`, `hackney_redirect`, `hackney_send_request` |
-| Connection process | `hackney_conn`, `hackney_conn_sup` | `hackney_conn`, `hackney_direct_owner`, `hackney_close_hang`, `hackney_recv_timeout`, `hackney_no_body_reuse` |
+| Connection process | `hackney_conn`, `hackney_conn_sup` | `hackney_conn`, `hackney_direct_owner`, `hackney_close_hang`, `hackney_recv_timeout`, `hackney_no_body_reuse`, `hackney_h1_reuse`, `hackney_h1_unsolicited` |
 | Pool and concurrency | `hackney_pool`, `hackney_load_regulation`, `hackney_keepalive` | `hackney_pool`, `hackney_pool_fault`, `hackney_pool_h2h3_fault`, `hackney_pool_chaos`, `hackney_pool_safety`, `hackney_load_regulation`, `hackney_pool_checkout_idle`, `hackney_pool_held_idle`, `hackney_conn_upgrade_idle`, `hackney_pool_max_keepalive` |
-| HTTP/1.1 wire format | `hackney_http`, `hackney_headers`, `hackney_multipart`, `hackney_cookie`, `hackney_deflate` | `hackney_http`, `hackney_header_limits`, `hackney_chunk_limit`, `hackney_max_body_size`, `hackney_multipart` |
+| HTTP/1.1 wire format | `hackney_http`, `hackney_headers`, `hackney_multipart`, `hackney_cookie`, `hackney_deflate` | `hackney_http`, `hackney_response_framing`, `hackney_header_limits`, `hackney_chunk_limit`, `hackney_max_body_size`, `hackney_multipart` |
 | HTTP/2 | `hackney_conn` (functions prefixed `h2_`), `hackney_h2_stream` | `hackney_http2_*`, `hackney_h2_bidi` |
 | HTTP/3 | `hackney_h3`, `hackney_altsvc`, `hackney_conn` (functions prefixed `h3_`) | `hackney_http3_*`, `hackney_h3_*`, `hackney_altsvc`, `hackney_pool_h3` |
-| TLS | `hackney_ssl`, `hackney_ssl_certificate` | `hackney_ssl`, `hackney_ssl_alpn`, `hackney_insecure`, `hackney_tls_resumption_race` |
+| TLS | `hackney_ssl`, `hackney_ssl_certificate` | `hackney_ssl`, `hackney_ssl_alpn`, `hackney_insecure`, `hackney_tls_resumption_race`, `hackney_tls_resumption_ip`, `hackney_tls_upgrade_plaintext` |
 | Connecting | `hackney_happy`, `hackney_tcp`, `hackney_local_tcp`, `hackney_cidr` | `hackney_happy`, `hackney_connect_race`, `hackney_pool_unix_socket` |
 | Proxies | `hackney_http_connect`, `hackney_socks5` | `hackney_proxy`, `hackney_https_proxy`, `hackney_http_connect`, `hackney_socks5` |
 | WebSocket | `hackney_ws`, `hackney_ws_proto` | `hackney_ws`, `hackney_ws_proto` |

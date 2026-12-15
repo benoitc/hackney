@@ -3,6 +3,20 @@
 Unreleased
 ----------
 
+### Security
+
+- HTTPS to a host given as an IP address could resume a TLS session with a
+  ticket another server had issued, which skips the certificate check. Such
+  a host now always does a full handshake (GHSA-5577-x5fw-pp55).
+- An HTTPS request could reuse a pooled connection that still held bytes
+  from an earlier plain HTTP response, and read them as its own response.
+  The upgrade to TLS now refuses such a connection (GHSA-qg6w-vwrc-55c8).
+- HTTP/3: `hackney_h3:request/5` sent your headers other than
+  `Authorization`, `Cookie` and `Proxy-Authorization` on to another origin
+  when following a redirect, including API keys and tokens. Across origins
+  it now keeps only headers that carry no credential, such as `Accept`,
+  `User-Agent` and `Content-Type` (GHSA-xgrc-fxvx-2g92).
+
 ### Fixed
 
 - HTTP/1.1: a status code that is not three digits, such as `HTTP/1.1 OK`,
