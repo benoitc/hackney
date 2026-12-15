@@ -1,5 +1,18 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/1.1: once a connection has carried a response, bytes the server
+  sends before the next request is written are no longer kept and read as
+  that request's response. A pooled connection that receives data while
+  idle, or that still holds bytes after the end of a response (including a
+  body sent to a HEAD request), is closed instead of reused (RFC 9112
+  section 9.3). This undoes part of the 4.4.4 change for reused connections;
+  a server's early response on a fresh connection is still read as before.
+
 4.13.3 - 2026-12-13
 -------------------
 
