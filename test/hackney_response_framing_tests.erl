@@ -60,6 +60,26 @@ chunk_size_line_test_() ->
      ?_assertEqual({ok, <<"hello">>, <<>>},
                    body(Chunked, <<"5 \r\nhello\r\n0\r\n\r\n">>))].
 
+http10_transfer_encoding_is_read_to_close_test() ->
+    Resp = <<"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n"
+             "Content-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n">>,
+    P = headers_done(Resp),
+    %% The chunk framing is not applied and Content-Length is ignored: the
+    %% bytes are body until the server closes.
+    {ok, Data, _} = hackney_http:execute(P),
+    ?assertEqual(<<"5\r\nhello\r\n0\r\n\r\n">>, Data).
+
+faulty_framing_closes_the_connection_test_() ->
+    H = fun(L) -> hackney_headers:from_list(L) end,
+    TE = {<<"Transfer-Encoding">>, <<"chunked">>},
+    CL = {<<"Content-Length">>, <<"5">>},
+    KA = {<<"Connection">>, <<"keep-alive">>},
+    [?_assert(hackney_keepalive:should_close({1, 1}, H([TE, CL]), false)),
+     ?_assert(hackney_keepalive:should_close({1, 0}, H([TE, KA]), false)),
+     ?_assertNot(hackney_keepalive:should_close({1, 1}, H([TE]), false)),
+     ?_assertNot(hackney_keepalive:should_close({1, 1}, H([CL]), false)),
+     ?_assertNot(hackney_keepalive:should_close({1, 0}, H([CL, KA]), false))].
+
 %% Over a connection
 
 framing_test_() ->
@@ -79,7 +99,12 @@ framing_test_() ->
       {"junk after the last chunk size does not leave bytes for the next request",
        ?_test(next_request_gets_its_own_response(
                 <<"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                  "5\r\nhello\r\n0 9\r\n\r\n">>, error))}]}.
+                  "5\r\nhello\r\n0 9\r\n\r\n">>, error))},
+      {"Transfer-Encoding next to Content-Length closes the connection",
+       ?_test(next_request_gets_its_own_response(
+                <<"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                  "Content-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n">>,
+                {ok, <<"hello">>}))}]}.
 
 non_numeric_status_is_an_error() ->
     {Port, Server} = server([[<<"HTTP/1.1 OK\r\n\r\n">>]]),

@@ -503,6 +503,13 @@ parse_trailers(St, Acc) ->
 
 parse_body(#hparser{body_state=waiting, method= <<"HEAD">>, buffer=Buffer}) ->
  {done, Buffer};
+parse_body(St=#hparser{body_state=waiting, type=response, version={1, 0}, te=TE})
+  when TE =/= <<>> ->
+  %% RFC 9112 section 6.1: an HTTP/1.0 message with Transfer-Encoding has
+  %% faulty framing, even with a Content-Length. Read the body until the
+  %% server closes; hackney_keepalive closes the connection after it.
+  parse_body(St#hparser{body_state=
+    {stream, fun te_identity/2, {0, undefined}, fun ce_identity/1}});
 parse_body(St=#hparser{body_state=waiting, te=TE, clen=Length, buffer=Buffer}) ->
   case {TE, Length} of
     {<<"chunked">>, _} ->

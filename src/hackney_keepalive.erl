@@ -36,7 +36,8 @@ should_close(_Version, _RespHeaders, true) ->
     true;
 should_close(Version, RespHeaders, false) ->
     Tokens = connection_tokens(RespHeaders),
-    case lists:member(<<"close">>, Tokens) of
+    case lists:member(<<"close">>, Tokens) orelse
+         faulty_framing(Version, RespHeaders) of
         true ->
             true;
         false ->
@@ -52,6 +53,23 @@ should_close(Version, RespHeaders, false) ->
                     %% Unknown version on a parsed response: close on the safe side.
                     true
             end
+    end.
+
+%% @private A response framed by Transfer-Encoding that also carries a
+%% Content-Length (RFC 9112 6.3 item 3), or an HTTP/1.0 response with
+%% Transfer-Encoding (RFC 9112 6.1): the server may have left bytes that the
+%% next response would be read from, so the connection is not reused.
+faulty_framing(Version, RespHeaders) ->
+    case has_field(<<"transfer-encoding">>, RespHeaders) of
+        false -> false;
+        true -> Version =/= {1, 1} orelse has_field(<<"content-length">>, RespHeaders)
+    end.
+
+has_field(Name, Headers) ->
+    try hackney_headers:lookup(Name, Headers) of
+        [] -> false;
+        [_ | _] -> true
+    catch _:_ -> false
     end.
 
 %% @doc Whether request headers carry `Connection: close'.
