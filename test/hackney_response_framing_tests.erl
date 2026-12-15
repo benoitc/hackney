@@ -43,6 +43,23 @@ repeated_content_length_with_one_value_test_() ->
                    body(<<"Content-Length: 3\r\nContent-Length: 3\r\n">>, <<"foo">>)),
      ?_assertEqual({ok, <<"foo">>, <<"next">>}, body(cl(<<" 3 ">>), <<"foonext">>))].
 
+chunk_size_line_test_() ->
+    Chunked = <<"Transfer-Encoding: chunked\r\n">>,
+    [?_assertEqual({error, invalid_chunk_size},
+                   body(Chunked, <<"5 9\r\nhello\r\n0\r\n\r\n">>)),
+     ?_assertEqual({error, invalid_chunk_size},
+                   body(Chunked, <<"5\r\nhello\r\n0 9\r\n\r\n">>)),
+     ?_assertEqual({error, invalid_chunk_size},
+                   body(Chunked, <<"5 anything\r\nhello\r\n0\r\n\r\n">>)),
+     ?_assertEqual({error, invalid_chunk_size},
+                   body(Chunked, <<";ext\r\nhello\r\n0\r\n\r\n">>)),
+     ?_assertEqual({ok, <<"hello">>, <<>>},
+                   body(Chunked, <<"5;name=value\r\nhello\r\n0\r\n\r\n">>)),
+     ?_assertEqual({ok, <<"hello">>, <<>>},
+                   body(Chunked, <<"5 ;name\r\nhello\r\n0 \t;x\r\n\r\n">>)),
+     ?_assertEqual({ok, <<"hello">>, <<>>},
+                   body(Chunked, <<"5 \r\nhello\r\n0\r\n\r\n">>))].
+
 %% Over a connection
 
 framing_test_() ->
@@ -58,7 +75,11 @@ framing_test_() ->
                 <<"HTTP/1.1 200 OK\r\nContent-Length: +0\r\n\r\n">>, error))},
       {"non-numeric Content-Length does not leave bytes for the next request",
        ?_test(next_request_gets_its_own_response(
-                <<"HTTP/1.1 200 OK\r\nContent-Length: xyz\r\n\r\n">>, error))}]}.
+                <<"HTTP/1.1 200 OK\r\nContent-Length: xyz\r\n\r\n">>, error))},
+      {"junk after the last chunk size does not leave bytes for the next request",
+       ?_test(next_request_gets_its_own_response(
+                <<"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                  "5\r\nhello\r\n0 9\r\n\r\n">>, error))}]}.
 
 non_numeric_status_is_an_error() ->
     {Port, Server} = server([[<<"HTTP/1.1 OK\r\n\r\n">>]]),

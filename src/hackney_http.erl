@@ -684,11 +684,13 @@ read_size(<<"\n", Rest/binary>>, Size, Len) when Len > 0 ->
 read_size(<<"\n", _Rest/binary>>, _, 0) ->
   eof;
 
-%% Skip chunk extensions (after semicolon) and trailing spaces
-read_size(<<$;, Rest/binary>>, Size, Len) ->
+%% RFC 9112 section 7.1: chunk-size [ chunk-ext ] CRLF, where chunk-ext
+%% starts with optional whitespace then ";". Skip the extensions; whitespace
+%% followed by anything else is not a chunk-size line.
+read_size(<<$;, Rest/binary>>, Size, Len) when Len > 0 ->
   skip_to_eol(Rest, Size, Len);
-read_size(<<$\s, Rest/binary>>, Size, Len) ->
-  skip_to_eol(Rest, Size, Len);
+read_size(<<C, Rest/binary>>, Size, Len) when (C =:= $\s orelse C =:= $\t), Len > 0 ->
+  read_size_bws(Rest, Size, Len);
 
 %% Parse hex digits directly
 read_size(<<C, Rest/binary>>, Size, Len) when C >= $0, C =< $9, Len < ?MAX_CHUNK_SIZE_DIGITS ->
@@ -699,6 +701,23 @@ read_size(<<C, Rest/binary>>, Size, Len) when C >= $A, C =< $F, Len < ?MAX_CHUNK
   read_size(Rest, (Size bsl 4) bor (C - $A + 10), Len + 1);
 
 read_size(_, _, _) ->
+  {error, invalid_chunk_size}.
+
+%% Whitespace after the chunk size: only more whitespace, a chunk extension
+%% or the end of the line may follow ("5 9" or "0 junk" is not a size line).
+read_size_bws(<<C, Rest/binary>>, Size, Len) when C =:= $\s; C =:= $\t ->
+  read_size_bws(Rest, Size, Len);
+read_size_bws(<<$;, Rest/binary>>, Size, Len) ->
+  skip_to_eol(Rest, Size, Len);
+read_size_bws(<<"\r\n", Rest/binary>>, Size, _Len) ->
+  {ok, Size, Rest};
+read_size_bws(<<"\n", Rest/binary>>, Size, _Len) ->
+  {ok, Size, Rest};
+read_size_bws(<<>>, _, _) ->
+  eof;
+read_size_bws(<<"\r">>, _, _) ->
+  eof;
+read_size_bws(_, _, _) ->
   {error, invalid_chunk_size}.
 
 %% Skip characters until end of line
