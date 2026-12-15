@@ -2206,7 +2206,9 @@ get_no_proxy() ->
   end.
 
 %% @doc Check if a host matches any NO_PROXY entry.
-%% Supports exact match, suffix match (with leading dot), and wildcard (*).
+%% Supports exact match, suffix match (with leading dot), wildcard (*) and
+%% CIDR blocks (e.g. 10.0.0.0/8). CIDR blocks only match hosts given as IP
+%% literals: host names are not resolved.
 %% Returns true if proxy should be bypassed for this host.
 %% Note: binary clause is for API flexibility (used in tests).
 -dialyzer({nowarn_function, check_no_proxy/2}).
@@ -2229,9 +2231,24 @@ matches_no_proxy(Host, Entry) ->
       %% Leading dot: match any subdomain
       string:find(Host, Domain, trailing) =:= Domain;
     _ ->
-      %% Exact match or suffix match
+      %% Exact match or suffix match, then CIDR block
       Host =:= LowerEntry orelse
-        lists:suffix("." ++ LowerEntry, Host)
+        lists:suffix("." ++ LowerEntry, Host) orelse
+        matches_no_proxy_cidr(Host, LowerEntry)
+  end.
+
+%% A CIDR entry only matches an IP literal host; an entry that cannot be
+%% parsed matches nothing rather than failing the request.
+matches_no_proxy_cidr(Host, Entry) ->
+  case {lists:member($/, Entry), inet:parse_strict_address(Host)} of
+    {true, {ok, Addr}} ->
+      try
+        hackney_cidr:contains(hackney_cidr:parse(Entry, true), Addr)
+      catch
+        _:_ -> false
+      end;
+    _ ->
+      false
   end.
 
 %% Determine proxy type based on target scheme

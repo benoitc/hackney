@@ -371,8 +371,99 @@ check_no_proxy_test_() ->
           ?assertEqual(true, hackney:check_no_proxy("localhost", NoProxyList)),
           ?assertEqual(true, hackney:check_no_proxy("api.internal.corp", NoProxyList)),
           ?assertEqual(false, hackney:check_no_proxy("external.com", NoProxyList))
+      end},
+     {"CIDR IPv4 in and out of range",
+      fun() ->
+          ?assertEqual(true, hackney:check_no_proxy("10.1.2.3", ["10.0.0.0/8"])),
+          ?assertEqual(false, hackney:check_no_proxy("11.1.2.3", ["10.0.0.0/8"])),
+          ?assertEqual(true, hackney:check_no_proxy("192.168.1.200", ["192.168.1.0/24"])),
+          ?assertEqual(false, hackney:check_no_proxy("192.168.2.1", ["192.168.1.0/24"]))
+      end},
+     {"CIDR tolerates host bits beyond the mask",
+      fun() ->
+          ?assertEqual(true, hackney:check_no_proxy("10.1.2.3", ["10.9.9.9/8"])),
+          ?assertEqual(false, hackney:check_no_proxy("11.0.0.1", ["10.9.9.9/8"]))
+      end},
+     {"CIDR /32 and /0",
+      fun() ->
+          ?assertEqual(true, hackney:check_no_proxy("1.2.3.4", ["1.2.3.4/32"])),
+          ?assertEqual(false, hackney:check_no_proxy("1.2.3.5", ["1.2.3.4/32"])),
+          ?assertEqual(true, hackney:check_no_proxy("8.8.8.8", ["0.0.0.0/0"]))
+      end},
+     {"CIDR IPv6 in and out of range",
+      fun() ->
+          ?assertEqual(true, hackney:check_no_proxy("fd00::1", ["fd00::/8"])),
+          ?assertEqual(true, hackney:check_no_proxy("fdab:1::5", ["fd00::/8"])),
+          ?assertEqual(false, hackney:check_no_proxy("fe80::1", ["fd00::/8"]))
+      end},
+     {"CIDR address families do not cross-match",
+      fun() ->
+          ?assertEqual(false, hackney:check_no_proxy("::1", ["10.0.0.0/8"])),
+          ?assertEqual(false, hackney:check_no_proxy("10.0.0.1", ["fd00::/8"]))
+      end},
+     {"CIDR entry does not match a hostname",
+      fun() ->
+          ?assertEqual(false, hackney:check_no_proxy("example.com", ["10.0.0.0/8"])),
+          ?assertEqual(false, hackney:check_no_proxy("localhost", ["0.0.0.0/0"]))
+      end},
+     {"Malformed CIDR entries match nothing and do not crash",
+      fun() ->
+          lists:foreach(
+            fun(Entry) ->
+                ?assertEqual(false, hackney:check_no_proxy("10.0.0.1", [Entry])),
+                ?assertEqual(false, hackney:check_no_proxy("::1", [Entry]))
+            end,
+            ["10.0.0.0/33", "garbage/8", "10.0.0.0/abc", "::/129",
+             "10.0.0.0/", "/8", "10.0.0.0/-1", [9731, $/, $8]])
+      end},
+     {"CIDR mixed with domain entries",
+      fun() ->
+          List = ["10.0.0.0/8", "internal.corp", "fd00::/8"],
+          ?assertEqual(true, hackney:check_no_proxy("10.2.3.4", List)),
+          ?assertEqual(true, hackney:check_no_proxy("fd00::9", List)),
+          ?assertEqual(true, hackney:check_no_proxy("api.internal.corp", List)),
+          ?assertEqual(false, hackney:check_no_proxy("8.8.8.8", List))
+      end},
+     {"CIDR with binary host",
+      fun() ->
+          ?assertEqual(true, hackney:check_no_proxy(<<"10.1.2.3">>, ["10.0.0.0/8"])),
+          ?assertEqual(false, hackney:check_no_proxy(<<"11.1.2.3">>, ["10.0.0.0/8"]))
       end}
     ].
+
+%% NO_PROXY CIDR entries applied through the environment proxy lookup
+no_proxy_cidr_env_test_() ->
+    Vars = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY",
+            "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"],
+    {setup,
+     fun() ->
+         Saved = [{Var, os:getenv(Var)} || Var <- Vars],
+         [os:unsetenv(Var) || Var <- Vars],
+         os:putenv("HTTP_PROXY", "http://proxy.example.com:8080"),
+         os:putenv("NO_PROXY", "localhost,10.0.0.0/8"),
+         Saved
+     end,
+     fun(Saved) ->
+         lists:foreach(fun
+             ({Var, false}) -> os:unsetenv(Var);
+             ({Var, Value}) -> os:putenv(Var, Value)
+         end, Saved)
+     end,
+     [
+      {"IP in a NO_PROXY CIDR block bypasses the proxy",
+       fun() ->
+           ?assertEqual(false, hackney:get_proxy_config(http, "10.1.2.3", []))
+       end},
+      {"IP outside the NO_PROXY CIDR block uses the proxy",
+       fun() ->
+           ?assertMatch({http, "proxy.example.com", 8080, _, tcp},
+                        hackney:get_proxy_config(http, "11.1.2.3", []))
+       end},
+      {"Host name entry still applies next to a CIDR block",
+       fun() ->
+           ?assertEqual(false, hackney:get_proxy_config(http, "localhost", []))
+       end}
+     ]}.
 
 %% Tests for start_conn_with_socket/5
 start_conn_with_socket_test_() ->
