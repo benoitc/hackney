@@ -135,6 +135,12 @@ merge_ssl_opts(Host, OverrideOpts, Options) ->
 %% PSK-resumed handshake skips certificate validation. Restricting it to
 %% the default config means every participant in the store has identical
 %% trust, so trust configs cannot cross by construction.
+%%
+%% Resumption also needs a server name. A ticket is the only proof of the
+%% server's identity on a resumed handshake, and OTP binds tickets to the
+%% SNI; with no SNI (an IP literal host) it offers a ticket issued by any
+%% server. An IP literal host therefore always does a full handshake, so its
+%% certificate is checked against the address every time.
 -spec effective_opts(string(), list(), list()) -> list().
 effective_opts(Host, SslOpts, ConnectOpts) ->
   %% Resolve SNI once: a user-supplied server_name_indication (a hostname or
@@ -157,9 +163,17 @@ effective_opts(Host, SslOpts, ConnectOpts) ->
   %% `protocols' is a hackney option, not an ssl one; keep it out of the
   %% handshake options.
   Final = proplists:delete(protocols, Final0),
-  case resumption_allowed(SslOpts) of
+  case resumption_allowed(SslOpts) andalso has_sni_host(SslOpts1) of
     true -> [{session_tickets, auto} | Final];
     false -> Final
+  end.
+
+%% @private Whether the handshake sends a host name as SNI, the identity OTP
+%% binds session tickets to.
+has_sni_host(SslOpts) ->
+  case proplists:get_value(server_name_indication, SslOpts) of
+    Name when is_list(Name), Name =/= [] -> true;
+    _ -> false
   end.
 
 %% @private Resumption only for the default TLS config: the caller injects
@@ -615,7 +629,8 @@ release_resumption(Host, true) ->
   end.
 
 %% @private OTP keys its ticket store by SNI, which for hackney's default
-%% config is the host itself.
+%% config is the host itself. Hosts without SNI (IP literals) never get
+%% automatic tickets, see effective_opts/3.
 resume_key(Host) ->
   string:lowercase(Host).
 
