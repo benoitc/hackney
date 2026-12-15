@@ -18,8 +18,8 @@ h1_reuse_test_() ->
      fun(_) -> ok end,
      [{"50 reused requests complete promptly with intact bodies",
        {timeout, 60, fun reuse_no_hang/0}},
-      {"response bytes stranded by active-once are consumed, not lost",
-       {timeout, 30, fun stranded_bytes_consumed/0}}]}.
+      {"bytes received while idle close the connection",
+       {timeout, 30, fun idle_bytes_close_the_connection/0}}]}.
 
 %% Test A: many sequential reused requests must never block to recv_timeout and
 %% must return byte-intact bodies (pool and {pool, false}).
@@ -47,11 +47,10 @@ run_one(Url, PoolOpt) ->
     ?assert(Ms < 3000),
     ?assertMatch({ok, 200, _, ?BODY}, R).
 
-%% Test B (deterministic): reuse one conn pid, strand the next response as an
-%% {ssl,Socket,Data} message while idle in {active, once}, then issue the next
-%% request. Before the fix the conn closed and the request failed with
-%% {error, invalid_state}; after the fix the stranded bytes are consumed.
-stranded_bytes_consumed() ->
+%% Test B (deterministic): a response delivered while the conn is idle, with
+%% no request outstanding, answers nothing (RFC 9112 9.3). The conn is closed
+%% and the next request does not read those bytes as its response.
+idle_bytes_close_the_connection() ->
     {Server, Port} = start_server(),
     {ok, ConnPid} = hackney_conn_sup:start_conn(
         #{host => "localhost", port => Port, transport => hackney_ssl,
@@ -64,21 +63,13 @@ stranded_bytes_consumed() ->
         {ok, ?BODY} = hackney_conn:body(ConnPid),
         {connected, ConnData} = sys:get_state(ConnPid),
         Socket = element(8, ConnData),  %% #conn_data.socket
-        %% Deliver the next response as an active-once mailbox message.
-        Stranded = <<"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
-                     "content-length: 8\r\n\r\nSTRANDED">>,
-        ConnPid ! {ssl, Socket, Stranded},
-        timer:sleep(50),
-        %% The conn must NOT have closed on the stranded bytes.
-        ?assertMatch({connected, _}, sys:get_state(ConnPid)),
-        %% Next request (/silent: server sends nothing) must read the stranded
-        %% response, not hang or fail.
-        T0 = erlang:monotonic_time(millisecond),
-        {ok, 200, _H2} = hackney_conn:request(ConnPid, <<"GET">>, <<"/silent">>, [], <<>>),
-        {ok, Body2} = hackney_conn:body(ConnPid),
-        Ms = erlang:monotonic_time(millisecond) - T0,
-        ?assert(Ms < 3000),
-        ?assertEqual(<<"STRANDED">>, Body2)
+        Unsolicited = <<"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
+                        "content-length: 8\r\n\r\nSTRANDED">>,
+        ConnPid ! {ssl, Socket, Unsolicited},
+        %% sys:get_state/1 is answered after the message above is handled.
+        ?assertNotMatch({connected, _}, catch sys:get_state(ConnPid)),
+        R = (catch hackney_conn:request(ConnPid, <<"GET">>, <<"/silent">>, [], <<>>)),
+        ?assertNotMatch({ok, 200, _}, R)
     after
         _ = (try hackney_conn:close(ConnPid) catch _:_ -> ok end),
         stop_server(Server)
