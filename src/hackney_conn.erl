@@ -2761,14 +2761,10 @@ stream_declared_length(Headers) ->
     end.
 
 %% @private Content-Length = 1*DIGIT (RFC 9110 8.6); anything else, a sign
-%% or a list of values included, is refused rather than guessed at.
+%% or a list of values included, is refused rather than guessed at. Same
+%% validator as the response side.
 parse_content_length(Value) ->
-    Bin = string:trim(iolist_to_binary(Value)),
-    case Bin =/= <<>> andalso lists:all(fun(C) -> C >= $0 andalso C =< $9 end,
-                                        binary_to_list(Bin)) of
-        true -> {ok, binary_to_integer(Bin)};
-        false -> error
-    end.
+    hackney_http:parse_content_length(Value).
 
 %% @private Build request line
 build_request_line(Method, Path) ->
