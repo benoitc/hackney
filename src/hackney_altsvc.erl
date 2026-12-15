@@ -231,8 +231,12 @@ parse_entries(Data, Acc) ->
     %% (`!`, `@`, `=`, `;`, `.`, ...) makes parse_entry return
     %% {undefined, Rest=Stripped}, which would otherwise loop forever.
     %% Skip to the next ',' so at most one malformed entry is dropped.
+    %% Rest is a suffix of Stripped, so equal sizes mean nothing was read;
+    %% comparing the contents instead cost the whole remaining value per
+    %% entry, quadratic over a value of malformed entries.
     Rest1 = case Entry of
-                undefined when Rest =:= Stripped -> seek_next_entry(Stripped);
+                undefined when byte_size(Rest) =:= byte_size(Stripped) ->
+                    seek_next_entry(Stripped);
                 _ -> Rest
             end,
     case Entry of
