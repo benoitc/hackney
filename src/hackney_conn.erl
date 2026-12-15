@@ -148,11 +148,10 @@
 %% HTTP/3 H3_REQUEST_CANCELLED (RFC 9114 8.1), used to reset refused streams.
 -define(H3_REQUEST_CANCELLED, 16#10c).
 
-%% Cap on bytes buffered from an idle HTTP/1.1 connection via #544 {active,
-%% once}. A well-behaved peer sends nothing while idle; the next response's
-%% stranded prefix is small. Past this, treat the peer as misbehaving (flooding
-%% an idle connection) and drop it rather than buffer unboundedly.
--define(MAX_IDLE_BUFFER, 65536).
+%% Cap on bytes a server may send on a fresh HTTP/1.1 connection before its
+%% first request (an early response). Past this, the connection is dropped
+%% rather than buffered without bound.
+-define(MAX_EARLY_BUFFER, 65536).
 
 %% Call events that open an HTTP/2 or HTTP/3 stream (see stream_call/3).
 -define(IS_STREAM_CALL(E),
@@ -239,6 +238,11 @@
     %% No-reuse flag - set for connections that should never be pooled
     %% (e.g., SOCKS5 proxy connections which establish per-request tunnels)
     no_reuse = false :: boolean(),
+    %% HTTP/1.1: a response has completed on this socket. From then on any
+    %% byte read before the next request is written answers no request
+    %% (RFC 9112 9.3). Before the first request a server may answer early,
+    %% and those bytes stay the response to it.
+    reused = false :: boolean(),
 
     %% HTTP/2 support
     %% Protocol negotiated via ALPN (http1, http2, or http3)
@@ -980,19 +984,20 @@ connected(enter, OldState, #conn_data{transport = Transport, socket = Socket,
         {_, false} -> ok;
         {_, true} -> Transport:setopts(Socket, [{active, once}])
     end,
+    Data1 = Data#conn_data{reused = reused_after(OldState, Data#conn_data.reused)},
     %% Auto-release to pool when body reading is complete
     %% This happens when transitioning from receiving state (body fully read)
     Data2 = case {PoolPid, should_auto_release(OldState)} of
         {undefined, _} ->
-            Data;
+            Data1;
         {_, false} ->
-            Data;
-        {_, true} when not Data#conn_data.auto_release ->
+            Data1;
+        {_, true} when not Data1#conn_data.auto_release ->
             %% Held by a hackney:connect/* caller until release_held/1.
-            Data;
+            Data1;
         {_, true} ->
             %% Transfer ownership back to pool and notify it
-            auto_release_to_pool(Data)
+            auto_release_to_pool(Data1)
     end,
     SlotActions = stream_slot_enter_actions(Data2),
     case {Timeout, Data2#conn_data.protocol} of
@@ -1157,19 +1162,33 @@ connected({call, From}, is_ready, #conn_data{transport = Transport, socket = Soc
         false ->
             case check_socket_health(Transport, Socket) of
                 ok ->
-                    %% Bytes delivered to the mailbox while idle in {active, once}
-                    %% are the start of the response; keep them in the read buffer
-                    %% so the next request consumes them instead of stranding them.
-                    Drained = drain_socket_data(Socket),
-                    %% This conn is on its way to a requester, so it is not idle
-                    %% any more: disarm the keepalive timer armed by
-                    %% connected(enter). It has been running since before this
-                    %% probe and would otherwise still fire, closing the conn under
-                    %% the request about to arrive. Re-armed on release.
-                    {keep_state,
-                     Data#conn_data{buffer = <<Buffer/binary, Drained/binary>>},
-                     [{state_timeout, infinity, idle_timeout},
-                      {reply, From, {ok, connected}}]};
+                    %% Only the mailbox here: this runs inside the pool's probe,
+                    %% which must not wait on the transport. Bytes still in the
+                    %% socket are caught when the request starts (sending/enter).
+                    case <<Buffer/binary, (drain_socket_data(Socket))/binary>> of
+                        Early when not Data#conn_data.reused ->
+                            %% Never used: bytes are a server's early response
+                            %% to the request about to be made (see
+                            %% connected(info, ...)); keep them for it.
+                            {keep_state, Data#conn_data{buffer = Early},
+                             [{state_timeout, infinity, idle_timeout},
+                              {reply, From, {ok, connected}}]};
+                        <<>> ->
+                            %% This conn is on its way to a requester, so it is
+                            %% not idle any more: disarm the keepalive timer
+                            %% armed by connected(enter). It has been running
+                            %% since before this probe and would otherwise still
+                            %% fire, closing the conn under the request about to
+                            %% arrive. Re-armed on release.
+                            {keep_state, Data,
+                             [{state_timeout, infinity, idle_timeout},
+                              {reply, From, {ok, connected}}]};
+                        _Unsolicited ->
+                            %% Bytes received while idle after a response
+                            %% answer no request (see connected(info, ...)).
+                            {next_state, closed, Data,
+                             [{reply, From, {ok, closed}}]}
+                    end;
                 {error, _} ->
                     {keep_state_and_data, [{reply, From, {ok, closed}}]}
             end
@@ -1323,10 +1342,9 @@ connected({call, From}, {request, Method, Path, Headers, Body, ReqOpts}, Data) -
         status = undefined,
         reason = undefined,
         response_headers = undefined,
-        %% NOTE: buffer is intentionally preserved (not reset to <<>>). It is
-        %% empty after any complete response, but may hold response bytes that
-        %% #544 {active, once} stranded into the mailbox and connected(info,...)
-        %% buffered; the next request must consume them.
+        %% buffer kept: empty on a reused connection (bytes left after a
+        %% response or received while idle close it), and on a fresh one it
+        %% may hold the server's early response to this request.
         async = false,
         async_ref = undefined,
         stream_to = undefined,
@@ -1411,8 +1429,9 @@ connected({call, From}, {send_headers, Method, Path, Headers, ReqOpts}, Data) ->
         status = undefined,
         reason = undefined,
         response_headers = undefined,
-        %% buffer preserved (see the {request,...} handler): may hold stranded
-        %% response bytes buffered from #544 {active, once}.
+        %% buffer kept: empty on a reused connection (bytes left after a
+        %% response or received while idle close it), and on a fresh one it
+        %% may hold the server's early response to this request.
         async = false,
         async_ref = undefined,
         stream_to = undefined,
@@ -1457,15 +1476,17 @@ connected(info, {tcp_error, Socket, _Reason}, #conn_data{socket = Socket} = Data
 connected(info, {ssl_error, Socket, _Reason}, #conn_data{socket = Socket} = Data) ->
     {next_state, closed, Data#conn_data{socket = undefined}};
 
-%% Unexpected data received while idle - HTTP/1.1 only (H/2 socket is owned
-%% by h2_connection; H/3 uses QUIC messages).
-%% Bytes delivered by #544 {active, once} while idle are the start of the next
-%% response on a reused connection. Buffer them (do NOT treat as a broken
-%% connection) and re-arm close detection, so the next request consumes them.
-connected(info, {tcp, Socket, Data}, #conn_data{socket = Socket} = D) ->
-    buffer_idle_data(Data, D);
-connected(info, {ssl, Socket, Data}, #conn_data{socket = Socket} = D) ->
-    buffer_idle_data(Data, D);
+%% Data received while idle - HTTP/1.1 only (H/2 socket is owned by
+%% h2_connection; H/3 uses QUIC messages). After a response, no request is
+%% outstanding, so these bytes answer nothing: HTTP/1.1 answers requests in
+%% order and hackney does not pipeline (RFC 9112 9.3). The connection is
+%% closed, as on a server close, rather than letting the next request read
+%% them as its response. Before the first request they may be a server's
+%% early response, kept for that request (bounded).
+connected(info, {tcp, Socket, Bytes}, #conn_data{socket = Socket} = D) ->
+    idle_data(Bytes, D);
+connected(info, {ssl, Socket, Bytes}, #conn_data{socket = Socket} = D) ->
+    idle_data(Bytes, D);
 
 %% HTTP/3 message handling
 connected(info, {h3, ConnRef, {stream_headers, StreamId, Headers, Fin}},
@@ -1531,17 +1552,18 @@ connected(EventType, Event, Data) ->
 
 sending(enter, connected, #conn_data{transport = Transport, socket = Socket,
                                      buffer = Buffer} = Data) ->
-    %% Deterministically leave {active, once} before sending the request, and
-    %% drain any bytes already delivered to the mailbox into the read buffer so
-    %% the request/response cycle never runs with stranded data (the reuse hang).
+    %% Deterministically leave {active, once} before sending the request. Bytes
+    %% that arrived before the request was written go to the read buffer; on a
+    %% reused connection do_send_request/5 then refuses to send on top of them
+    %% (see pre_request_bytes/3).
     %% Note: socket may be undefined for HTTP/3 (QUIC) connections.
     case Socket of
         undefined ->
             keep_state_and_data;
         _ ->
             _ = Transport:setopts(Socket, [{active, false}]),
-            Drained = drain_socket_data(Socket),
-            {keep_state, Data#conn_data{buffer = <<Buffer/binary, Drained/binary>>}}
+            Unread = pre_request_bytes(Transport, Socket, Data),
+            {keep_state, Data#conn_data{buffer = <<Buffer/binary, Unread/binary>>}}
     end;
 
 sending(internal, {send_request, Method, Path, Headers, Body}, Data) ->
@@ -1591,17 +1613,24 @@ streaming_body(enter, connected, #conn_data{protocol = http2}) ->
     keep_state_and_data;
 streaming_body(enter, connected, #conn_data{transport = Transport, socket = Socket,
                                             buffer = Buffer} = Data) ->
-    %% Same as sending(enter): go passive and un-strand any mailbox bytes before
-    %% the request/response cycle (socket may be undefined for HTTP/3 QUIC).
+    %% Same as sending(enter): go passive and keep any bytes that arrived
+    %% before the request (socket may be undefined for HTTP/3 QUIC).
     case Socket of
         undefined ->
             keep_state_and_data;
         _ ->
             _ = Transport:setopts(Socket, [{active, false}]),
-            Drained = drain_socket_data(Socket),
-            {keep_state, Data#conn_data{buffer = <<Buffer/binary, Drained/binary>>}}
+            Unread = pre_request_bytes(Transport, Socket, Data),
+            {keep_state, Data#conn_data{buffer = <<Buffer/binary, Unread/binary>>}}
     end;
 
+streaming_body(internal, {send_headers_only, _Method, _Path, _Headers},
+               #conn_data{reused = true, buffer = Unsolicited} = Data)
+  when Unsolicited =/= <<>> ->
+    {error, Reason} = refuse_unsolicited(Data),
+    From = Data#conn_data.request_from,
+    {next_state, closed, Data#conn_data{request_from = undefined},
+     [{reply, From, {error, Reason}}]};
 streaming_body(internal, {send_headers_only, Method, Path, Headers}, Data) ->
     %% Send only headers, then return ok and wait for body chunks. The
     %% caller's Content-Length decides the body framing (stream_body_framing/1).
@@ -2462,7 +2491,25 @@ should_close_connection(#conn_data{version = Version, response_headers = Headers
 connection_reusable(#conn_data{no_reuse = true}) ->
     false;
 connection_reusable(Data) ->
-    not should_close_connection(Data).
+    not should_close_connection(Data) andalso not unread_bytes(Data).
+
+%% @private Bytes read past the end of the response. They answer no request
+%% (RFC 9112 9.3: responses come in request order, and hackney does not
+%% pipeline), so a connection holding them is not reused. The parser keeps
+%% them after a bodiless response (HEAD, 204, 304), the buffer after a body.
+unread_bytes(#conn_data{buffer = Buffer}) when Buffer =/= <<>> ->
+    true;
+unread_bytes(#conn_data{parser = undefined}) ->
+    false;
+unread_bytes(#conn_data{parser = Parser}) ->
+    hackney_http:get(Parser, buffer) =/= <<>>.
+
+%% @private The read buffer holds bytes that arrived before the request was
+%% written. They are not the response to it (see connected(info, ...)), so
+%% the request is not sent on this connection.
+refuse_unsolicited(#conn_data{transport = Transport, socket = Socket}) ->
+    ok = close_socket(Transport, Socket),
+    {error, closed}.
 
 %% @private Close the socket if we still hold one. Returns ok.
 close_socket(_Transport, undefined) -> ok;
@@ -2543,6 +2590,10 @@ do_recv_response_impl(Data, IncludePid) ->
     end.
 
 %% @private Send HTTP request (shared by sync and async)
+do_send_request(_Method, _Path, _Headers, _Body,
+                #conn_data{reused = true, buffer = Unsolicited} = Data)
+  when Unsolicited =/= <<>> ->
+    refuse_unsolicited(Data);
 do_send_request(Method, Path, Headers, Body, Data) ->
     #conn_data{
         transport = Transport,
@@ -3296,6 +3347,17 @@ should_enable_active_mode(streaming_once) -> true;
 should_enable_active_mode(closed) -> true;  %% Reconnection from closed state
 should_enable_active_mode(_) -> false.
 
+%% @private Whether a connection entering `connected' from OldState has
+%% carried a complete response on its current socket. A fresh or redialed
+%% socket has not.
+reused_after(receiving, _Was) -> true;
+reused_after(streaming, _Was) -> true;
+reused_after(streaming_once, _Was) -> true;
+reused_after(idle, _Was) -> false;
+reused_after(connecting, _Was) -> false;
+reused_after(closed, _Was) -> false;
+reused_after(_OldState, Was) -> Was.
+
 %% @private Determine if we should auto-release to pool when entering connected state
 %% We release when body reading is complete (coming from receiving state)
 %% but NOT from streaming states (user is still actively streaming)
@@ -3363,12 +3425,34 @@ socket_ready(#conn_data{transport = Transport, socket = Socket}) ->
     not has_pending_close(Socket) andalso
         check_socket_health(Transport, Socket) =:= ok.
 
+%% @private Bytes received before a request is written. On a reused
+%% connection they answer no request, so read the socket too and let
+%% do_send_request/5 refuse them. On a fresh one they may be a server's
+%% early response to this request: leave them where the response read
+%% finds them.
+pre_request_bytes(Transport, Socket, #conn_data{reused = true}) ->
+    unread_socket_data(Transport, Socket);
+pre_request_bytes(_Transport, Socket, _Data) ->
+    drain_socket_data(Socket).
+
+%% @private Bytes the peer sent that nothing has read yet: those {active,
+%% once} already put in the mailbox, then those still waiting in the socket.
+%% Call it with the socket passive.
+unread_socket_data(Transport, Socket) ->
+    Drained = drain_socket_data(Socket),
+    try Transport:recv(Socket, 0, 0) of
+        {ok, More} when is_binary(More) -> <<Drained/binary, More/binary>>;
+        _ -> Drained
+    catch
+        _:_ -> Drained
+    end.
+
 %% @private Drain and return any {tcp/ssl, Socket, Data} bytes queued in the
-%% mailbox. #544 puts idle pooled sockets in {active, once}, which delivers the
-%% next inbound bytes (the start of the response on a reused connection) as a
-%% mailbox message and reverts the socket to passive. Those bytes are real
-%% response data and must reach the parser, so we drain-and-return them rather
-%% than discard them. Close/error messages are handled via has_pending_close/1.
+%% mailbox. A socket in {active, once} delivers the next inbound bytes as a
+%% mailbox message and reverts to passive. Once a request is written, those
+%% bytes are its response and recv_data/1 hands them to the parser; before
+%% that, unread_socket_data/2 reports them. Close/error messages are handled
+%% via has_pending_close/1.
 drain_socket_data(Socket) ->
     drain_socket_data(Socket, <<>>).
 
@@ -3380,19 +3464,18 @@ drain_socket_data(Socket, Acc) ->
         Acc
     end.
 
-%% @private Buffer bytes that #544 {active, once} delivered on an idle HTTP/1.1
-%% connection (the start of the next response on reuse) and re-arm close
-%% detection, so the next request consumes them. Bounded by ?MAX_IDLE_BUFFER: a
-%% peer flooding an idle connection is dropped rather than buffered unboundedly.
-buffer_idle_data(Data, #conn_data{socket = Socket, transport = Transport,
-                                  buffer = Buffer} = D) ->
-    NewBuffer = <<Buffer/binary, Data/binary>>,
-    case byte_size(NewBuffer) > ?MAX_IDLE_BUFFER of
-        true ->
-            {next_state, closed, D#conn_data{socket = undefined}};
-        false ->
+%% @private Bytes received while idle in `connected'. See the
+%% connected(info, ...) clauses.
+idle_data(_Bytes, #conn_data{reused = true} = D) ->
+    {next_state, closed, D};
+idle_data(Bytes, #conn_data{socket = Socket, transport = Transport,
+                            buffer = Buffer} = D) ->
+    case <<Buffer/binary, Bytes/binary>> of
+        Early when byte_size(Early) > ?MAX_EARLY_BUFFER ->
+            {next_state, closed, D};
+        Early ->
             _ = Transport:setopts(Socket, [{active, once}]),
-            {keep_state, D#conn_data{buffer = NewBuffer}}
+            {keep_state, D#conn_data{buffer = Early}}
     end.
 
 %% @private Notify pool that connection is available for reuse (async)
@@ -3458,8 +3541,9 @@ do_request_async(From, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowR
         status = undefined,
         reason = undefined,
         response_headers = undefined,
-        %% buffer preserved (see the {request,...} handler): may hold stranded
-        %% response bytes buffered from #544 {active, once}.
+        %% buffer kept: empty on a reused connection (bytes left after a
+        %% response or received while idle close it), and on a fresh one it
+        %% may hold the server's early response to this request.
         async = AsyncMode,
         async_ref = Ref,
         stream_to = StreamTo,

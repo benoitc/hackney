@@ -67,7 +67,7 @@ hackney_pool_integration_test_() ->
       {"stop_pool releases in_use load_regulation slots",
        {timeout, 30, fun test_stop_pool_releases_inuse_slots/0}},
       {"server close detected when idle (issue #544)", {timeout, 30, fun test_server_close_detected/0}},
-      {"bytes stranded while idle are buffered, not dropped; conn stays reusable",
+      {"bytes sent before the first request are kept for it",
        {timeout, 30, fun test_idle_data_consumed_not_dropped/0}},
       {"checkout survives a connection dying mid-liveness-check (PR #869)",
        {timeout, 30, fun test_checkout_survives_dying_connection/0}},
@@ -894,10 +894,10 @@ test_server_close_detected() ->
 
     ok = hackney_pool:stop_pool(test_pool_server_close).
 
-%% A pooled HTTP/1.1 connection that received bytes while idle in {active, once}
-%% (the start of the next response on a reused connection) must BUFFER them and
-%% stay reusable - not drop the connection and lose the bytes. A clean idle
-%% connection is still reusable (keep-alive preserved); a server close is still
+%% A pooled HTTP/1.1 connection that has not carried a request yet keeps bytes
+%% the server sends while it idles: they can be an early response to the
+%% first request. Once a response has completed, such bytes close the
+%% connection instead (hackney_h1_unsolicited_tests). A server close is still
 %% refused (#544, see test_server_close_detected).
 test_idle_data_consumed_not_dropped() ->
     Self = self(),
