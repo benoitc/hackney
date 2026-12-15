@@ -1,7 +1,7 @@
 # NEWS
 
-Unreleased
-----------
+4.14.0 - 2026-12-15
+-------------------
 
 ### Security
 
@@ -16,6 +16,12 @@ Unreleased
   when following a redirect, including API keys and tokens. Across origins
   it now keeps only headers that carry no credential, such as `Accept`,
   `User-Agent` and `Content-Type` (GHSA-xgrc-fxvx-2g92).
+
+### Added
+
+- `NO_PROXY` accepts CIDR blocks such as `10.0.0.0/8` or `fd00::/8`. They
+  match requests whose host is an IP address in the block; host names are
+  not resolved (#1068, thanks @sisila).
 
 ### Fixed
 
