@@ -171,3 +171,17 @@ test_mark_blocked() ->
 
 test_not_blocked() ->
     ?assertNot(hackney_altsvc:is_h3_blocked(<<"notblocked.example.com">>, 443)).
+
+%% GHSA-ghcf-c4c6-9mp4: a value of malformed entries ("!,!,!,...") was parsed
+%% in time quadratic in its length. It now costs about what a value of
+%% well-formed entries of the same size costs.
+malformed_entries_linear_test_() ->
+    {timeout, 60, fun() ->
+        Size = 1024 * 1024,
+        Bad = binary:copy(<<"!,">>, Size div 2),
+        Good = binary:copy(<<"a=1,">>, Size div 4),
+        {TBad, []} = timer:tc(fun() -> hackney_altsvc:parse(Bad) end),
+        {TGood, _} = timer:tc(fun() -> hackney_altsvc:parse(Good) end),
+        %% Quadratic: about 30 times the well-formed cost at this size.
+        ?assert(TBad < 4 * TGood + 100000)
+    end}.

@@ -48,6 +48,9 @@ Unreleased
   without counting against `max_message_size`, so a server sending them
   without end grew the connection's memory without limit. They are no
   longer kept.
+- Alt-Svc: a header made of malformed entries, such as `!,!,!,`, took time
+  that grew with the square of its length to parse, on every response. It
+  is now parsed in linear time.
 
 4.13.3 - 2026-12-13
 -------------------
