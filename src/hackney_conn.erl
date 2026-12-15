@@ -1197,7 +1197,23 @@ connected({call, From}, is_ready, #conn_data{transport = Transport, socket = Soc
 connected({call, From}, {upgrade_to_ssl, _SslOpts, _UpgradeOpts}, #conn_data{transport = hackney_ssl} = _Data) ->
     %% Already SSL - no upgrade needed
     {keep_state_and_data, [{reply, From, ok}]};
-connected({call, From}, {upgrade_to_ssl, SslOpts, UpgradeOpts}, #conn_data{socket = Socket, host = Host, connect_options = ConnectOpts, connect_timeout = HandshakeTimeout} = Data) ->
+connected({call, From}, {upgrade_to_ssl, SslOpts, UpgradeOpts},
+          #conn_data{transport = Transport, socket = Socket, buffer = Buffer} = Data) ->
+    %% Everything read after the TLS handshake is authenticated; anything read
+    %% before it is not. A TLS server sends nothing before the ClientHello, so
+    %% bytes already received here (left by an earlier plaintext response, or
+    %% sent while the conn idled) are plaintext that the response parser would
+    %% read first. Refuse to upgrade such a connection.
+    _ = Transport:setopts(Socket, [{active, false}]),
+    case <<Buffer/binary, (unread_socket_data(Transport, Socket))/binary>> of
+        <<>> ->
+            {keep_state_and_data,
+             [{next_event, internal, {upgrade_to_ssl, From, SslOpts, UpgradeOpts}}]};
+        _Plaintext ->
+            {next_state, closed, Data#conn_data{buffer = <<>>},
+             [{reply, From, {error, closed}}]}
+    end;
+connected(internal, {upgrade_to_ssl, From, SslOpts, UpgradeOpts}, #conn_data{socket = Socket, host = Host, connect_options = ConnectOpts, connect_timeout = HandshakeTimeout} = Data) ->
     %% Upgrade TCP socket to SSL (e.g., after CONNECT proxy tunnel)
     FinalSslOpts = case maps:get(final, UpgradeOpts, false) of
         true ->
