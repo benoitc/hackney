@@ -586,7 +586,8 @@ hackney:get(URL, [], <<>>, [
 ### SNI
 
 The TLS `server_name_indication` defaults to the request host and is omitted
-for IP-literal hosts (RFC 6066). Set it explicitly to present a different
+for IP-literal hosts (RFC 6066); their certificate is checked against its
+subjectAltName IP address entries. Set it explicitly to present a different
 name; the value drives both the wire SNI and the certificate
 hostname-verification target. Use `disable` to suppress SNI without weakening
 verification. This applies to HTTP/1.1, HTTP/2 and HTTP/3.
