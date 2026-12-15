@@ -1,5 +1,29 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/1.1: a status code that is not three digits, such as `HTTP/1.1 OK`,
+  crashed the connection and exited the calling process. The request now
+  returns `{error, bad_request}` (RFC 9112 section 4).
+- HTTP/1.1: a response `Content-Length` is now checked the way a request one
+  is. A negative value crashed the caller; a sign, a non-numeric value or two
+  different values were read as "no body" and left the body on a pooled
+  connection, where the next request read it as its response. These now
+  return `{error, invalid_content_length}` and close the connection. A list
+  of one repeated value, such as `5, 5`, is read as that value (RFC 9112
+  section 6.3).
+- HTTP/1.1: a chunk size followed by anything other than whitespace, a chunk
+  extension or the end of the line, such as `0 9`, is refused with
+  `{error, invalid_chunk_size}` instead of being read as a valid size
+  (RFC 9112 section 7.1).
+- HTTP/1.1: a response with both `Transfer-Encoding` and `Content-Length`,
+  and an HTTP/1.0 response with `Transfer-Encoding`, no longer leave the
+  connection open for reuse. The HTTP/1.0 body is read until the server
+  closes, as its framing cannot be trusted (RFC 9112 sections 6.1 and 6.3).
+
 4.13.3 - 2026-12-13
 -------------------
 
