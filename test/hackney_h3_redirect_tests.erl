@@ -205,6 +205,25 @@ cross_origin_header_strip_test_() ->
                      Headers, #{}),
           ?assertEqual([{<<"user-agent">>, <<"hackney">>}], Result)
       end},
+     {"strips every header that may carry a credential across origin",
+      fun() ->
+          Headers = [{<<"Cookie2">>, <<"c=1">>},
+                     {<<"X-API-Key">>, <<"k">>},
+                     {<<"X-Auth-Token">>, <<"t">>},
+                     {<<"X-CSRF-Token">>, <<"c">>},
+                     {<<"X-Session-ID">>, <<"s">>},
+                     {"x-custom-secret", "v"},
+                     {<<"Accept">>, <<"application/json">>},
+                     {<<"Content-Type">>, <<"application/json">>},
+                     {<<"User-Agent">>, <<"hackney">>}],
+          Result = hackney_h3:maybe_strip_redirect_headers(
+                     <<"https://victim.example/me">>,
+                     <<"https://attacker.example/collect">>,
+                     Headers, #{}),
+          ?assertEqual([{<<"Accept">>, <<"application/json">>},
+                        {<<"Content-Type">>, <<"application/json">>},
+                        {<<"User-Agent">>, <<"hackney">>}], Result)
+      end},
      {"keeps headers on same-origin redirect",
       fun() ->
           Headers = [{<<"authorization">>, <<"Bearer secret">>},

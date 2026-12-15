@@ -197,8 +197,8 @@ handle_redirect(Status, RespHeaders, _RespBody, Method, Url, Headers, Body, Opts
                 get when Method =/= get -> <<>>;
                 _ -> Body
             end,
-            %% GHSA-h73q: do not forward credential headers to a different
-            %% origin unless the caller opted into location_trusted.
+            %% GHSA-h73q, GHSA-xgrc: do not forward credential headers to a
+            %% different origin unless the caller opted into location_trusted.
             NewHeaders = maybe_strip_redirect_headers(Url, NewUrl, Headers, Opts),
             %% Follow the redirect
             do_request_with_redirect(NewMethod, NewUrl, NewHeaders, NewBody, Opts,
@@ -229,15 +229,22 @@ maybe_strip_redirect_headers(OldUrl, NewUrl, Headers, Opts) ->
         false ->
             case hackney_url:same_origin(OldUrl, NewUrl) of
                 true -> Headers;
-                false -> drop_credential_headers(Headers)
+                false -> cross_origin_headers(Headers)
             end
     end.
 
-drop_credential_headers(Headers) ->
-    Sensitive = [<<"authorization">>, <<"cookie">>, <<"proxy-authorization">>],
+%% @private The caller's headers sent on to another origin. A caller header
+%% can carry a credential under any name (Authorization, Cookie, X-API-Key,
+%% X-Auth-Token...), so only headers that describe the request and carry no
+%% credential are kept; the rest are dropped.
+cross_origin_headers(Headers) ->
+    Kept = [<<"accept">>, <<"accept-charset">>, <<"accept-encoding">>,
+            <<"accept-language">>, <<"user-agent">>, <<"content-type">>,
+            <<"content-encoding">>, <<"content-language">>,
+            <<"cache-control">>, <<"pragma">>],
     lists:filter(
       fun({Name, _Value}) ->
-              not lists:member(hackney_bstr:to_lower(to_bin(Name)), Sensitive)
+              lists:member(hackney_bstr:to_lower(to_bin(Name)), Kept)
       end, Headers).
 
 to_bin(B) when is_binary(B) -> B;
