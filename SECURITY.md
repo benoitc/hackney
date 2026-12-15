@@ -3,7 +3,7 @@
 ## Supported Versions
 
 Security fixes are applied to the latest minor release on the `master` branch,
-currently the 4.13.x line.
+currently the 4.14.x line.
 
 | Version | Supported |
 | ------- | --------- |
