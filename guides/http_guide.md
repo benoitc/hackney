@@ -188,6 +188,23 @@ hackney:get(URL, [], <<>>, [{max_header_size, 4 * 1024 * 1024},
                             {max_headers, 5000}]).
 ```
 
+### Malformed Responses
+
+An HTTP/1.1 response whose framing cannot be trusted fails the request and
+closes the connection, so a later request never reads what it left behind.
+You get:
+
+| Response | Result |
+|----------|--------|
+| Status code that is not three digits | `{error, bad_request}` |
+| `Content-Length` that is not a plain number (a sign counts), or two different values | `{error, invalid_content_length}` |
+| Chunk size followed by anything but whitespace, an extension or the end of the line | `{error, invalid_chunk_size}` |
+
+A response with both `Transfer-Encoding` and `Content-Length`, or an
+HTTP/1.0 response with `Transfer-Encoding`, is still read, but its connection
+is not reused. Neither is a connection that receives bytes after a response
+is complete.
+
 ### Stream Response Body (Async Mode)
 
 For incremental body streaming, use async mode:
@@ -396,10 +413,12 @@ hackney:get(URL, [], <<>>, [{ssl_pooling, true}]).
 
 Requests on hackney's default TLS config (no `ssl_options`) also use TLS 1.3
 session resumption, so a fresh connection to a recently contacted server
-skips the full handshake. Set the `tls_session_resumption` application env to
-`false` to disable it. Requests with custom `ssl_options` never resume: the
-OTP ticket store is node-wide and a resumed session skips certificate
-validation, so it is reserved for the shared default trust config.
+skips the full handshake. A host given as an IP address sends no server name
+and always does a full handshake, so its certificate is checked every time.
+Set the `tls_session_resumption` application env to `false` to disable it.
+Requests with custom `ssl_options` never resume: the OTP ticket store is
+node-wide and a resumed session skips certificate validation, so it is
+reserved for the shared default trust config.
 
 ## Manual Connection Management
 
