@@ -249,13 +249,19 @@ parse_reason(Reason, St, Version, StatusCode) ->
     [IntPart, _DecPart] -> IntPart;
     [IntPart] -> IntPart
   end,
-  StatusInt = list_to_integer(binary_to_list(StatusCodeInt)),
-
-  NState = St#hparser{type=response,
-    version=Version,
-    state=on_header,
-    partial_headers=[]},
-  {response, Version, StatusInt, Reason, NState}.
+  %% RFC 9112 section 4: status-code = 3DIGIT. Anything else is a malformed
+  %% status line, reported like the other ones instead of raising.
+  case StatusCodeInt of
+    << A, B, C >> when A >= $0, A =< $9, B >= $0, B =< $9, C >= $0, C =< $9 ->
+      StatusInt = (A - $0) * 100 + (B - $0) * 10 + (C - $0),
+      NState = St#hparser{type=response,
+        version=Version,
+        state=on_header,
+        partial_headers=[]},
+      {response, Version, StatusInt, Reason, NState};
+    _ ->
+      {error, bad_request}
+  end.
 
 
 parse_request_line(#hparser{buffer=Buf}=St) ->
