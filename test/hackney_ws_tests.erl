@@ -104,6 +104,8 @@ ws_integration_test_() ->
            fun() -> test_ws_connect_max_frame_size(WsUrl) end},
           {"ws_connect passes max_message_size",
            fun() -> test_ws_connect_max_message_size() end},
+          {"empty fragments do not grow the message buffer",
+           {timeout, 60, fun() -> test_empty_fragments_bounded() end}},
           {"Send and receive text message",
            fun() -> test_text_message(WsUrl) end},
           {"Send and receive binary message",
@@ -180,6 +182,60 @@ test_ws_connect_max_message_size() ->
     after
         Server ! stop,
         gen_tcp:close(LSock)
+    end.
+
+%% A server sends a text frame without FIN and no payload, then 500,000 empty
+%% continuation frames. They add nothing to the message, so the connection
+%% process must not keep one list element per frame. A final fragment still
+%% completes the message.
+test_empty_fragments_bounded() ->
+    {ok, LSock} = gen_tcp:listen(0, [binary, {active, false}, {ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(LSock),
+    Self = self(),
+    Empties = binary:copy(<<0:1, 0:3, 0:4, 0:1, 0:7>>, 500000),
+    Server = spawn_link(fun() ->
+        {ok, Sock} = gen_tcp:accept(LSock, 5000),
+        Request = recv_request(Sock, <<>>),
+        {match, [Key]} = re:run(Request, <<"(?i)sec-websocket-key: *([^\\r]+)">>,
+                                [{capture, all_but_first, binary}]),
+        Accept = base64:encode(crypto:hash(sha, <<Key/binary, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11">>)),
+        ok = gen_tcp:send(Sock, [<<"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                                   "Connection: Upgrade\r\nSec-WebSocket-Accept: ">>, Accept, <<"\r\n\r\n">>,
+                                 <<0:1, 0:3, 1:4, 0:1, 0:7>>, Empties]),
+        Self ! sent,
+        receive final -> ok = gen_tcp:send(Sock, <<1:1, 0:3, 0:4, 0:1, 5:7, "hello">>) end,
+        receive stop -> gen_tcp:close(Sock) end
+    end),
+    try
+        Url = <<"ws://127.0.0.1:", (integer_to_binary(Port))/binary, "/">>,
+        {ok, Ws} = hackney:ws_connect(Url, [{active, true}]),
+        receive sent -> ok after 10000 -> error(not_sent) end,
+        ok = wait_parsed(Ws, 300),
+        true = erlang:garbage_collect(Ws),
+        {memory, Mem} = process_info(Ws, memory),
+        %% One list cell per frame would be tens of MB here.
+        ?assert(Mem < 4 * 1024 * 1024),
+        Server ! final,
+        receive
+            {hackney_ws, Ws, {text, Msg}} -> ?assertEqual(<<"hello">>, Msg)
+        after 5000 ->
+            error(no_message)
+        end
+    after
+        Server ! stop,
+        gen_tcp:close(LSock)
+    end.
+
+%% Wait until the connection process has read and parsed what was sent: its
+%% mailbox is empty and it does no work for 100 ms.
+wait_parsed(_Ws, 0) ->
+    error(not_parsed);
+wait_parsed(Ws, N) ->
+    {reductions, R1} = process_info(Ws, reductions),
+    receive after 100 -> ok end,
+    case process_info(Ws, [reductions, message_queue_len]) of
+        [{reductions, R1}, {message_queue_len, 0}] -> ok;
+        _ -> wait_parsed(Ws, N - 1)
     end.
 
 recv_request(Sock, Acc) ->

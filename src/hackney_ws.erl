@@ -856,7 +856,7 @@ parse_payload(Type, FragState1, Rsv, Len, MaskKey, Buffer,
                     case message_within_limit(NewFragSize, Data) of
                         ok ->
                             Data1 = Data#ws_data{buffer = Rest, frag_state = FragState1,
-                                                 frag_buffer = [Payload | FragBuffer],
+                                                 frag_buffer = add_fragment(Payload, FragBuffer),
                                                  frag_size = NewFragSize,
                                                  utf8_state = Utf8State1},
                             do_recv_frame(Rest, Data1, Timeout);
@@ -998,6 +998,13 @@ parse_active_frames(#ws_data{buffer = Buffer, frag_state = FragState,
             end
     end.
 
+%% @private Keep a non-final fragment's payload until the message is
+%% complete. An empty one adds nothing to the message, so nothing is kept:
+%% otherwise a server could grow the list without growing the size checked
+%% against max_message_size.
+add_fragment(<<>>, FragBuffer) -> FragBuffer;
+add_fragment(Payload, FragBuffer) -> [Payload | FragBuffer].
+
 %% @private GHSA-q8jg: bound the cumulative size of a fragmented message so a
 %% peer cannot stream unbounded non-final continuation frames.
 message_within_limit(_Size, #ws_data{max_message_size = infinity}) ->
@@ -1028,7 +1035,7 @@ parse_active_payload(Type, FragState1, Rsv, Len, MaskKey, Buffer,
                     case message_within_limit(NewFragSize, Data) of
                         ok ->
                             Data1 = Data#ws_data{buffer = Rest, frag_state = FragState1,
-                                                 frag_buffer = [Payload | FragBuffer],
+                                                 frag_buffer = add_fragment(Payload, FragBuffer),
                                                  frag_size = NewFragSize,
                                                  utf8_state = Utf8State1},
                             {fragment, Data1};

@@ -30,6 +30,10 @@ Unreleased
   body sent to a HEAD request), is closed instead of reused (RFC 9112
   section 9.3). This undoes part of the 4.4.4 change for reused connections;
   a server's early response on a fresh connection is still read as before.
+- WebSocket: empty fragments of an unfinished message were kept one by one
+  without counting against `max_message_size`, so a server sending them
+  without end grew the connection's memory without limit. They are no
+  longer kept.
 
 4.13.3 - 2026-12-13
 -------------------
