@@ -51,6 +51,12 @@ Unreleased
 - Alt-Svc: a header made of malformed entries, such as `!,!,!,`, took time
   that grew with the square of its length to parse, on every response. It
   is now parsed in linear time.
+- HTTP/2: the decoded header list of a response had no limit, so a few
+  kilobytes of compressed headers could decode to megabytes, and every
+  Alt-Svc field among them was copied again for each field. Connections now
+  announce and enforce a 1 MiB limit (RFC 9113 section 6.5.2); a response
+  past it fails with `{error, {stream_error, protocol_error}}`. Alt-Svc
+  fields are joined with one copy.
 
 4.13.3 - 2026-12-13
 -------------------

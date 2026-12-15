@@ -181,7 +181,10 @@ The header section of an HTTP/1.1 response, trailers included, is capped at
 1 MiB and 1000 header fields. Past the size cap the request fails with
 `{error, headers_too_large}`; past the count, with
 `{error, too_many_headers}`. Set `max_header_size` or `max_headers` to change
-them, or `infinity` to disable either.
+them, or `infinity` to disable either. Over HTTP/2 the decoded header list of a
+response is limited to 1 MiB for every connection, and a response past it
+fails with `{error, {stream_error, protocol_error}}`; over HTTP/3 the limit is
+64 KiB.
 
 ```erlang
 hackney:get(URL, [], <<>>, [{max_header_size, 4 * 1024 * 1024},

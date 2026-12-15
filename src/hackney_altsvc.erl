@@ -193,16 +193,20 @@ collect_altsvc_headers(Headers) ->
                               string:lowercase(to_binary(K)) =:= <<"alt-svc">>],
     join_with_comma(Values).
 
-join_with_comma([]) -> <<>>;
-join_with_comma([V]) -> V;
-join_with_comma([V | Rest]) ->
-    iolist_to_binary([V, ", ", join_with_comma(Rest)]).
+%% One copy of the values: joining recursively copied the joined tail once
+%% per field.
+join_with_comma(Values) ->
+    iolist_to_binary(lists:join(<<", ">>, Values)).
 
 to_binary(B) when is_binary(B) -> B;
 to_binary(L) when is_list(L) -> iolist_to_binary(L).
 
 %% RFC 7838 §3: a value of "clear" (case-insensitive) invalidates the
 %% origin's cached alternatives. Surrounding whitespace is allowed.
+%% Only a short value can be that, so a long one is not trimmed and
+%% lower-cased whole.
+is_clear_directive(Value) when byte_size(Value) > 64 ->
+    false;
 is_clear_directive(Value) ->
     case string:lowercase(string:trim(Value)) of
         <<"clear">> -> true;
