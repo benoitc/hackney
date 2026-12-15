@@ -528,6 +528,21 @@ hackney:get(URL, [], <<>>, [
 
 hackney reads `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` automatically.
 
+`NO_PROXY` is a comma-separated list. Each entry is one of:
+
+- `*`: bypass the proxy for every host
+- a host name such as `example.com` or `.example.com`: matches that host and
+  its subdomains
+- an IP address such as `127.0.0.1` or `::1`
+- a CIDR block such as `10.0.0.0/8` or `fd00::/8`: matches requests whose
+  host is an IP address in that block. Host names are not resolved, so
+  `http://internal.corp/` is not matched by `10.0.0.0/8` even if it resolves
+  to an address in it.
+
+```bash
+export NO_PROXY="localhost,.internal.corp,10.0.0.0/8,fd00::/8"
+```
+
 ## SSL/TLS
 
 ### Custom CA Certificate
