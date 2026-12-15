@@ -6,6 +6,8 @@
 %%% Copyright (c) 2011-2012, Loïc Hoguin <essen@ninenines.eu>
 
 -module(hackney_ssl).
+
+-include_lib("public_key/include/public_key.hrl").
 -compile({parse_transform, ct_expand}).
 
 -export([messages/1,
@@ -319,9 +321,19 @@ check_hostname_opts(Host0) ->
   %% Rewrite cert_expired -> root_cert_expired so OTP's cross-sign recovery
   %% (find_cross_sign_root_paths/4) triggers; ssl_verify_hostname returns
   %% cert_expired verbatim, which bypasses it entirely.
+  %% ssl_verify_hostname compares the host with dNSName entries and the
+  %% subject CN only. An IP host is first compared with the certificate's
+  %% iPAddress entries (RFC 9110 4.3.4, RFC 9525 6.4); anything else goes
+  %% on to ssl_verify_hostname as before.
+  IpAddress = ip_address(Host1),
   VerifyFun = {
     fun(_Cert, {bad_cert, cert_expired}, _State) ->
             {fail, {bad_cert, root_cert_expired}};
+       (Cert, valid_peer, State) when IpAddress =/= false ->
+            case ip_san_matches(Cert, IpAddress) of
+                true -> {valid, Host1};
+                false -> ssl_verify_hostname:verify_fun(Cert, valid_peer, State)
+            end;
        (Cert, Event, State) ->
             ssl_verify_hostname:verify_fun(Cert, Event, State)
     end,
@@ -334,6 +346,45 @@ check_hostname_opts(Host0) ->
              {verify_fun, VerifyFun}],
 
   check_hostname_opt(Host1, server_name_indication_opt(Host1, SslOpts)).
+
+%% @private The address a host names when it is an IP literal (brackets
+%% allowed), else false.
+ip_address("[" ++ Rest) ->
+  ip_address(string:trim(Rest, trailing, "]"));
+ip_address(Host) ->
+  case inet:parse_strict_address(Host) of
+    {ok, Address} -> Address;
+    {error, _} -> false
+  end.
+
+%% @private Whether the leaf certificate lists Address among its
+%% subjectAltName iPAddress entries, compared byte for byte.
+ip_san_matches(#'OTPCertificate'{tbsCertificate = TBS}, Address) ->
+  Bytes = ip_bytes(Address),
+  Exts = case TBS#'OTPTBSCertificate'.extensions of
+           L when is_list(L) -> L;
+           _ -> []
+         end,
+  case lists:keyfind(?'id-ce-subjectAltName', #'Extension'.extnID, Exts) of
+    #'Extension'{extnValue = Names} when is_list(Names) ->
+      lists:any(fun({iPAddress, V}) -> to_bytes(V) =:= Bytes;
+                   (_) -> false
+                end, Names);
+    _ ->
+      false
+  end;
+ip_san_matches(_Cert, _Address) ->
+  false.
+
+ip_bytes({A, B, C, D}) ->
+  <<A, B, C, D>>;
+ip_bytes({A, B, C, D, E, F, G, H}) ->
+  <<A:16, B:16, C:16, D:16, E:16, F:16, G:16, H:16>>.
+
+to_bytes(V) when is_binary(V) -> V;
+to_bytes(V) when is_list(V) ->
+  try list_to_binary(V) catch error:badarg -> undefined end;
+to_bytes(_) -> undefined.
 
 -ifdef(buggy_chacha_ciphers).
 cipher_opts() ->

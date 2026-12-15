@@ -294,7 +294,8 @@ hackney:get(URL, [], <<>>, [
 
 By default the TLS `server_name_indication` is the request host, and it is
 omitted when the host is an IP literal (RFC 6066 forbids SNI for IP
-addresses). Set it explicitly to present a different name; the value is used
+addresses). The certificate of an IP host is checked against its
+subjectAltName IP address entries. Set it explicitly to present a different name; the value is used
 both on the wire and as the certificate hostname-verification target, which
 is useful when connecting to an IP or a proxy while validating a hostname:
 

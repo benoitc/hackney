@@ -1,5 +1,16 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTPS to a host given as an IP address failed certificate verification
+  when the certificate names the address in a subjectAltName IP address
+  entry, the standard form, unless its common name was also the address.
+  The address is now compared with those entries (RFC 9110 section 4.3.4,
+  RFC 9525 section 6.4). HTTP/3 already did this (#1079).
+
 4.14.0 - 2026-12-15
 -------------------
 
