@@ -57,6 +57,7 @@
 -export([execute/1, execute/2]).
 -export([get/2]).
 -export([parse_response_version/2]).
+-export([parse_content_length/1]).
 
 -include("hackney_lib.hrl").
 
@@ -64,6 +65,9 @@
 %% with extensions, and the hex digits of the size (16 is 2^64 - 1).
 -define(MAX_CHUNK_LINE, 4096).
 -define(MAX_CHUNK_SIZE_DIGITS, 16).
+%% Digits allowed in a Content-Length: 19 covers any body up to 9.9 EB and
+%% keeps a server from making the parser convert a huge number.
+-define(MAX_CONTENT_LENGTH_DIGITS, 19).
 
 
 -type parser() :: #hparser{}.
@@ -395,14 +399,42 @@ update_parser_header(Key, Value, St) ->
     _ -> St
   end.
 
-maybe_content_length(Key, Value, St) ->
+maybe_content_length(Key, Value, St=#hparser{clen=Prev}) ->
   case hackney_bstr:to_lower(Key) of
     <<"content-length">> ->
-      case hackney_util:to_int(Value) of
-        {ok, CLen} -> St#hparser{clen=CLen};
-        false -> St#hparser{clen=bad_int}
-      end;
+      St#hparser{clen=merge_content_length(Prev, field_content_length(Value))};
     _ -> St
+  end.
+
+%% RFC 9112 section 6.3 item 5: a Content-Length that is not 1*DIGIT is
+%% invalid framing. A comma-separated list whose values are all valid and
+%% equal is read as that single value (RFC 9110 section 8.6), and so are
+%% several fields carrying the same value. Anything else is `bad_int'.
+field_content_length(Value) ->
+  case lists:usort([parse_content_length(V)
+                    || V <- binary:split(Value, <<",">>, [global])]) of
+    [{ok, Len}] -> Len;
+    _ -> bad_int
+  end.
+
+merge_content_length(undefined, New) -> New;
+merge_content_length(Len, Len) -> Len;
+merge_content_length(_, _) -> bad_int.
+
+%% @doc Parse one Content-Length value: 1*DIGIT (RFC 9110 section 8.6),
+%% surrounding whitespace ignored. A sign, an empty value or more digits than
+%% any real length needs is refused.
+-spec parse_content_length(iodata()) -> {ok, non_neg_integer()} | error.
+parse_content_length(Value) ->
+  Bin = string:trim(iolist_to_binary(Value)),
+  case byte_size(Bin) of
+    N when N > 0, N =< ?MAX_CONTENT_LENGTH_DIGITS ->
+      case lists:all(fun(C) -> C >= $0 andalso C =< $9 end, binary_to_list(Bin)) of
+        true -> {ok, binary_to_integer(Bin)};
+        false -> error
+      end;
+    _ ->
+      error
   end.
 
 maybe_transfer_encoding(Key, Value, St) ->
@@ -479,7 +511,9 @@ parse_body(St=#hparser{body_state=waiting, te=TE, clen=Length, buffer=Buffer}) -
     {_, 0} ->
       {done, Buffer};
     {_, bad_int} ->
-      {done, Buffer};
+      %% RFC 9112 section 6.3 item 5: unrecoverable, the response is
+      %% discarded and the connection closed.
+      {error, invalid_content_length};
     {_, _} ->
       parse_body(
         St#hparser{body_state={stream, fun te_identity/2, {0, Length}, fun ce_identity/1}}

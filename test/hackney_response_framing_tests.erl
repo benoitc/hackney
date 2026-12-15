@@ -25,6 +25,24 @@ status_code_must_be_three_digits_test_() ->
      ?_assertMatch({response, {1, 1}, 401, _, _},
                    first_line(<<"HTTP/1.1 401.1 Access Denied\r\n">>))].
 
+invalid_content_length_is_an_error_test_() ->
+    [?_assertEqual({error, invalid_content_length}, body(cl(<<"-1">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length}, body(cl(<<"+0">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length}, body(cl(<<"+3">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length}, body(cl(<<"abc">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length}, body(cl(<<"3, 4">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length}, body(cl(<<"">>), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length},
+                   body(cl(binary:copy(<<"9">>, 500000)), <<"foo">>)),
+     ?_assertEqual({error, invalid_content_length},
+                   body(<<"Content-Length: 3\r\nContent-Length: 4\r\n">>, <<"foo">>))].
+
+repeated_content_length_with_one_value_test_() ->
+    [?_assertEqual({ok, <<"foo">>, <<>>}, body(cl(<<"3, 3">>), <<"foo">>)),
+     ?_assertEqual({ok, <<"foo">>, <<>>},
+                   body(<<"Content-Length: 3\r\nContent-Length: 3\r\n">>, <<"foo">>)),
+     ?_assertEqual({ok, <<"foo">>, <<"next">>}, body(cl(<<" 3 ">>), <<"foonext">>))].
+
 %% Over a connection
 
 framing_test_() ->
@@ -32,7 +50,15 @@ framing_test_() ->
      fun() -> {ok, _} = application:ensure_all_started(hackney), ok end,
      fun(_) -> ok end,
      [{"non-numeric status code is an error, not an exit",
-       fun non_numeric_status_is_an_error/0}]}.
+       fun non_numeric_status_is_an_error/0},
+      {"negative Content-Length is an error, not an exit",
+       fun negative_content_length_is_an_error/0},
+      {"+0 Content-Length does not leave bytes for the next request",
+       ?_test(next_request_gets_its_own_response(
+                <<"HTTP/1.1 200 OK\r\nContent-Length: +0\r\n\r\n">>, error))},
+      {"non-numeric Content-Length does not leave bytes for the next request",
+       ?_test(next_request_gets_its_own_response(
+                <<"HTTP/1.1 200 OK\r\nContent-Length: xyz\r\n\r\n">>, error))}]}.
 
 non_numeric_status_is_an_error() ->
     {Port, Server} = server([[<<"HTTP/1.1 OK\r\n\r\n">>]]),
@@ -40,11 +66,66 @@ non_numeric_status_is_an_error() ->
     Server ! stop,
     ?assertEqual({error, bad_request}, R).
 
+negative_content_length_is_an_error() ->
+    {Port, Server} = server([[<<"HTTP/1.1 200 OK\r\nContent-Length: -4\r\n\r\nbody">>]]),
+    R = (catch hackney:request(get, url(Port), [], <<>>, [{pool, false}, with_body])),
+    Server ! stop,
+    ?assertEqual({error, invalid_content_length}, R).
+
+%% The first connection answers the first request with `First' followed by a
+%% complete forged response, and any later request on it with "WRONG". A
+%% second connection answers "GOOD". The second request through a
+%% one-connection pool must get "GOOD": neither the forged bytes nor the
+%% first connection may answer it.
+next_request_gets_its_own_response(First, FirstExpect) ->
+    Forged = <<"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nPOISON">>,
+    {Port, Server} = server([[<<First/binary, Forged/binary>>, resp(<<"WRONG">>)],
+                             [resp(<<"GOOD">>)]]),
+    Pool = list_to_atom("framing_" ++ integer_to_list(erlang:unique_integer([positive]))),
+    ok = hackney_pool:start_pool(Pool, [{max_connections, 1}]),
+    Opts = [{pool, Pool}, with_body, {recv_timeout, 2000}],
+    try
+        R1 = hackney:request(get, url(Port), [], <<>>, Opts),
+        case FirstExpect of
+            error -> ?assertMatch({error, _}, R1);
+            {ok, Body1} -> ?assertMatch({ok, 200, _, Body1}, R1)
+        end,
+        ?assertMatch({ok, 200, _, <<"GOOD">>},
+                     hackney:request(get, url(Port), [], <<>>, Opts))
+    after
+        hackney_pool:stop_pool(Pool),
+        Server ! stop
+    end.
+
 %% Helpers
 
 first_line(Bin) ->
     hackney_http:execute(hackney_http:parser([response]), Bin).
 
+cl(Value) ->
+    <<"Content-Length: ", Value/binary, "\r\n">>.
+
+%% Parse a 200 response with these header lines and this body, and return
+%% {ok, Body, Rest} or the parser error.
+body(HeaderLines, Body) ->
+    P = headers_done(<<"HTTP/1.1 200 OK\r\n", HeaderLines/binary, "\r\n", Body/binary>>),
+    read_body(hackney_http:execute(P), <<>>).
+
+read_body({ok, Data, P}, Acc) ->
+    read_body(hackney_http:execute(P), <<Acc/binary, Data/binary>>);
+read_body({more, P, _}, Acc) ->
+    read_body(hackney_http:execute(P, <<>>), Acc);
+read_body({done, Rest}, Acc) ->
+    {ok, Acc, Rest};
+read_body({error, _} = Error, _Acc) ->
+    Error.
+
+headers_done(Resp) ->
+    {response, _, _, _, P} = hackney_http:execute(hackney_http:parser([response]), Resp),
+    skip_headers(hackney_http:execute(P)).
+
+skip_headers({header, _, P}) -> skip_headers(hackney_http:execute(P));
+skip_headers({headers_complete, P}) -> P.
 
 resp(Body) ->
     <<"HTTP/1.1 200 OK\r\nContent-Length: ", (integer_to_binary(byte_size(Body)))/binary,
