@@ -140,6 +140,12 @@
 %% link to HTTP/1.1 speed.
 -define(H2_STREAM_WINDOW, 8 * 1024 * 1024).
 -define(H2_CONN_WINDOW, 32 * 1024 * 1024).
+%% Limit on the decoded header list of an HTTP/2 response (RFC 9113 6.5.2,
+%% SETTINGS_MAX_HEADER_LIST_SIZE), sent to the server and enforced by h2. A
+%% few kilobytes of HPACK references can otherwise decode to megabytes of
+%% fields. Same default as max_header_size on HTTP/1.1; HTTP/3 has its own,
+%% 64 KiB in quic.
+-define(H2_MAX_HEADER_LIST_SIZE, 1024 * 1024).
 %% Grace window for pooled hackney_conn in `closed` state, during which
 %% late-arriving calls race the pool DOWN cleanup and still get a proper
 %% error reply instead of exit:{normal, _}. See issue #836.
@@ -3765,7 +3771,8 @@ init_h2_after_upgrade(SslSocket, Data, From) ->
 
 start_h2_connection(Socket, Data, From, Origin) ->
     #conn_data{transport = Transport} = Data,
-    H2Opts = #{settings => #{initial_window_size => ?H2_STREAM_WINDOW},
+    H2Opts = #{settings => #{initial_window_size => ?H2_STREAM_WINDOW,
+                             max_header_list_size => ?H2_MAX_HEADER_LIST_SIZE},
                connection_window_size => ?H2_CONN_WINDOW,
                %% Tell us once a request fits again after the peer's
                %% max_concurrent_streams refused one (see stream_call/3).
