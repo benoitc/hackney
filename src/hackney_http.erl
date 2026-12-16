@@ -379,13 +379,37 @@ parse_header(Line, #hparser{header_size=HSize, header_count=Count,
     Count1 > MaxCount ->
       {error, too_many_headers};
     true ->
-      {Key, Value} = case binary:split(Line, <<":">>) of
-                       [K] -> {K, <<>>};
-                       [K, V] -> {K, hackney_bstr:trim(V)}
-                     end,
-      St1 = update_parser_header(Key, Value,
-                                 St#hparser{header_size=HSize1, header_count=Count1}),
-      {header, {Key, Value}, St1}
+      case binary:split(Line, <<":">>) of
+        [_NoColon] ->
+          %% RFC 9112 section 5: field-line = field-name ":" OWS field-value
+          %% OWS. A line without a colon is not a field line (curl refuses
+          %% it too, "Header without colon").
+          {error, invalid_header};
+        [Key, V] ->
+          Value = hackney_bstr:trim(V),
+          warn_framing_name(Key),
+          St1 = update_parser_header(Key, Value,
+                                     St#hparser{header_size=HSize1, header_count=Count1}),
+          {header, {Key, Value}, St1}
+      end
+  end.
+
+%% RFC 9112 section 5.1 allows no whitespace between a field name and its
+%% colon. Such a field keeps being read as an unknown field (as curl does),
+%% but when it would have been Transfer-Encoding or Content-Length, a proxy
+%% that removes the whitespace frames the message differently: say so.
+warn_framing_name(Key) ->
+  case byte_size(Key) > 0 andalso binary:last(Key) of
+    C when C =:= $\s; C =:= $\t ->
+      case hackney_bstr:to_lower(string:trim(Key, trailing, " \t")) of
+        Name when Name =:= <<"transfer-encoding">>; Name =:= <<"content-length">> ->
+          logger:warning("hackney: ignored a ~s response field with whitespace "
+                         "before its colon", [Name], #{domain => [hackney]});
+        _ ->
+          ok
+      end;
+    _ ->
+      ok
   end.
 
 %% Fast path for common headers using case-insensitive pattern matching
