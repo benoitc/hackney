@@ -1222,14 +1222,15 @@ ws_tls_options_test_() ->
                ?assertMatch({error, {tls_alert, {unknown_ca, _}}},
                             hackney:ws_connect(wss_url(Port)))
            end},
-          {"verify_none is honoured",
+          {"verify_none is honoured and SNI sent",
            fun() ->
                {Port, Info} = start_tls_ws_server(ServerConf),
                {ok, Ws} = hackney:ws_connect(
                             wss_url(Port),
                             [{ssl_options, [{verify, verify_none}]}]),
                ?assertEqual({ok, {text, <<"hello">>}}, hackney:ws_recv(Ws, 5000)),
-               ?assertMatch(#{protocol := _}, Info()),
+               %% RFC 6455 section 4.1: the client sends SNI
+               ?assertMatch(#{sni_hostname := "localhost"}, Info()),
                hackney:ws_close(Ws)
            end},
           {"a cacerts pin is honoured",
