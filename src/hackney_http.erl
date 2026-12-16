@@ -141,6 +141,8 @@ parser(Options) ->
 %%  <li>`version': HTTP version</li>
 %%  <li>`content_length': content length header if any</li>
 %%  <li>`transfer_encoding': transfer encoding header if any</li>
+%%  <li>`body_framing': once the body is being read, how it ends: `chunked',
+%%  `length' (Content-Length) or `close' (when the server closes)</li>
 %%  <li>`content_type': content type header if any</li>
 %%  <li>`location': location header if any</li>
 %%  <li>`connection': connection header if any.</li>
@@ -437,11 +439,36 @@ parse_content_length(Value) ->
       error
   end.
 
-maybe_transfer_encoding(Key, Value, St) ->
+%% Several Transfer-Encoding fields form one list of codings, in order
+%% (RFC 9110 section 5.3).
+maybe_transfer_encoding(Key, Value, St=#hparser{te=Prev}) ->
   case hackney_bstr:to_lower(Key) of
     <<"transfer-encoding">> ->
-      St#hparser{te=hackney_bstr:to_lower(Value)};
+      TE = hackney_bstr:to_lower(Value),
+      St#hparser{te = case Prev of
+                        <<>> -> TE;
+                        _ -> <<Prev/binary, ", ", TE/binary>>
+                      end};
     _ -> St
+  end.
+
+%% RFC 9112 section 6.3 item 4: the body is chunked when chunked is the
+%% final transfer coding. chunked applied twice is invalid (section 6.1). A
+%% response whose last coding is something else runs until the server
+%% closes; a request cannot be framed. Only the chunked framing is removed:
+%% other transfer codings are left on the body.
+te_framing(<<>>) ->
+  none;
+te_framing(TE) ->
+  Codings = [C || C <- [hackney_bstr:trim(C0) || C0 <- binary:split(TE, <<",">>, [global])],
+                  C =/= <<>>],
+  case [C || C <- Codings, C =:= <<"chunked">>] of
+    _ when Codings =:= [] -> none;
+    [_, _ | _] -> invalid;
+    _ -> case lists:last(Codings) of
+           <<"chunked">> -> chunked;
+           _ -> not_chunked
+         end
   end.
 
 maybe_connection(Key, Value, St) ->
@@ -510,11 +537,19 @@ parse_body(St=#hparser{body_state=waiting, type=response, version={1, 0}, te=TE}
   %% server closes; hackney_keepalive closes the connection after it.
   parse_body(St#hparser{body_state=
     {stream, fun te_identity/2, {0, undefined}, fun ce_identity/1}});
-parse_body(St=#hparser{body_state=waiting, te=TE, clen=Length, buffer=Buffer}) ->
-  case {TE, Length} of
-    {<<"chunked">>, _} ->
+parse_body(St=#hparser{body_state=waiting, te=TE, clen=Length, buffer=Buffer,
+                       type=Type}) ->
+  case {te_framing(TE), Length} of
+    {chunked, _} ->
       parse_body(St#hparser{body_state=
       {stream, fun te_chunked/2, {0, 0}, fun ce_identity/1}});
+    {invalid, _} ->
+      {error, invalid_transfer_encoding};
+    {not_chunked, _} when Type =:= request ->
+      {error, invalid_transfer_encoding};
+    {not_chunked, _} ->
+      parse_body(St#hparser{body_state=
+        {stream, fun te_identity/2, {0, undefined}, fun ce_identity/1}});
     {_, 0} ->
       {done, Buffer};
     {_, bad_int} ->
@@ -770,6 +805,16 @@ get_property(transfer_encoding, #hparser{te=TE}) ->
   TE;
 get_property(content_length, #hparser{clen=CLen}) ->
   CLen;
+get_property(body_framing, #hparser{body_state={stream, Decode, State, _}}) ->
+  TeChunked = fun te_chunked/2,
+  case {Decode, State} of
+    {TeChunked, _} -> chunked;
+    {_, {_, undefined}} -> close;
+    {_, {_, Total}} when is_integer(Total) -> length;
+    _ -> undefined
+  end;
+get_property(body_framing, _St) ->
+  undefined;
 get_property(connection, #hparser{connection=Connection}) ->
   Connection;
 get_property(content_type, #hparser{ctype=CType}) ->

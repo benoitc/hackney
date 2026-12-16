@@ -205,7 +205,9 @@ You get:
 
 A response with both `Transfer-Encoding` and `Content-Length`, or an
 HTTP/1.0 response with `Transfer-Encoding`, is still read, but its connection
-is not reused. Neither is a connection that receives bytes after a response
+is not reused. hackney removes the chunked framing when chunked is the last
+transfer coding; another transfer coding, such as `gzip` in
+`Transfer-Encoding: gzip, chunked`, is left on the body you receive. Neither is a connection that receives bytes after a response
 is complete.
 
 ### Stream Response Body (Async Mode)
