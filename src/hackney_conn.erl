@@ -2617,14 +2617,45 @@ do_send_request(_Method, _Path, _Headers, _Body,
   when Unsolicited =/= <<>> ->
     refuse_unsolicited(Data);
 do_send_request(Method, Path, Headers, Body, Data) ->
-    #conn_data{
-        transport = Transport,
-        socket = Socket,
-        netloc = Netloc
-    } = Data,
+    #conn_data{netloc = Netloc} = Data,
+    %% Build request headers, then the framing of a buffered body
+    case buffered_framing(build_headers(Method, Headers, Body, Netloc), Body) of
+        {ok, FinalHeaders, FinalBody} ->
+            write_request(Method, Path, FinalHeaders, FinalBody, Data);
+        {error, _} = Error ->
+            Error
+    end.
 
-    %% Build request headers
-    FinalHeaders = build_headers(Method, Headers, Body, Netloc),
+%% @private A buffered body under a caller's Transfer-Encoding: RFC 9112
+%% 6.2 forbids Content-Length next to it, so the body is framed as chunked
+%% (the final coding, as on the streaming path, see final_chunked/1) and
+%% Content-Length is dropped. Without Transfer-Encoding, or for a streamed
+%% body, nothing changes.
+buffered_framing(Headers, Body) when is_binary(Body); is_list(Body) ->
+    case hackney_headers:get_value(<<"transfer-encoding">>, Headers) of
+        undefined ->
+            {ok, Headers, Body};
+        TE ->
+            case final_chunked(TE) of
+                {ok, TE1} ->
+                    Headers1 = hackney_headers:delete(
+                                 <<"transfer-encoding">>,
+                                 hackney_headers:delete(<<"content-length">>, Headers)),
+                    Chunks = case iolist_size(Body) of
+                                 0 -> [];
+                                 _ -> encode_chunk(Body)
+                             end,
+                    {ok, hackney_headers:store(<<"Transfer-Encoding">>, TE1, Headers1),
+                     [Chunks, <<"0\r\n\r\n">>]};
+                {error, _} = Error ->
+                    Error
+            end
+    end;
+buffered_framing(Headers, Body) ->
+    {ok, Headers, Body}.
+
+write_request(Method, Path, FinalHeaders, Body, Data) ->
+    #conn_data{transport = Transport, socket = Socket} = Data,
 
     %% Record whether the caller asked the server to close, for the keepalive
     %% decision at checkin. Reset per request.

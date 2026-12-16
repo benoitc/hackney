@@ -10,6 +10,11 @@ Unreleased
   entry, the standard form, unless its common name was also the address.
   The address is now compared with those entries (RFC 9110 section 4.3.4,
   RFC 9525 section 6.4). HTTP/3 already did this (#1079).
+- HTTP/1.1: a request with a body given in full and a `Transfer-Encoding`
+  header you set was sent with a `Content-Length` too and the body
+  unframed, which servers and proxies can read differently. The body is now
+  sent chunked, with chunked as the final coding, and without
+  `Content-Length`, as streamed bodies already were (RFC 9112 section 6.2).
 
 4.14.0 - 2026-12-15
 -------------------
