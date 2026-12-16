@@ -1,7 +1,13 @@
 # NEWS
 
-Unreleased
-----------
+4.14.1 - 2026-12-16
+-------------------
+
+### Changed
+
+- certifi 2.20.0: the Mozilla CA bundle of 2026-12-03. Buypass Class 2 and
+  3, QuoVadis Root CA 1 G3 and 3 G3, and Certigna Root CA are no longer
+  trusted by default.
 
 ### Fixed
 

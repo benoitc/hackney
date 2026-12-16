@@ -22,6 +22,16 @@ hackney:post(URL,
 ).
 ```
 
+hackney sends a body given in full with a `Content-Length`. If you set a
+`Transfer-Encoding` header yourself, the body is sent chunked instead, with
+chunked as the last coding and no `Content-Length`; a coding list that puts
+chunked before another coding fails with
+`{error, invalid_transfer_encoding}`.
+
+A method or header name that is empty or holds a space, a tab, a control
+byte or, in a header name, a colon is refused before anything is sent, with
+`{error, {invalid_method, Method}}` or `{error, {invalid_header_name, Name}}`.
+
 ### Form-Encoded Body
 
 ```erlang
@@ -203,15 +213,19 @@ You get:
 | `Content-Length` that is not a plain number (a sign counts), or two different values | `{error, invalid_content_length}` |
 | Chunk size followed by anything but whitespace, an extension or the end of the line | `{error, invalid_chunk_size}` |
 | Header line without a colon | `{error, invalid_header}` |
+| `Transfer-Encoding` with `chunked` applied twice | `{error, invalid_transfer_encoding}` |
 
 A response with both `Transfer-Encoding` and `Content-Length`, or an
 HTTP/1.0 response with `Transfer-Encoding`, is still read, but its connection
-is not reused. A `Transfer-Encoding` or `Content-Length` written with
-whitespace before its colon is ignored, as curl does, and logged as a
-warning. hackney removes the chunked framing when chunked is the last
-transfer coding; another transfer coding, such as `gzip` in
-`Transfer-Encoding: gzip, chunked`, is left on the body you receive. Neither is a connection that receives bytes after a response
+is not reused. Neither is a connection that receives bytes after a response
 is complete.
+
+hackney removes the chunked framing when chunked is the last transfer coding;
+another transfer coding, such as `gzip` in `Transfer-Encoding: gzip, chunked`,
+is left on the body you receive. A response whose last coding is not chunked
+is read until the server closes. A `Transfer-Encoding` or `Content-Length`
+written with whitespace before its colon is ignored, as curl does, and logged
+as a warning.
 
 ### Stream Response Body (Async Mode)
 
