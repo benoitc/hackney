@@ -15,6 +15,14 @@ Unreleased
   unframed, which servers and proxies can read differently. The body is now
   sent chunked, with chunked as the final coding, and without
   `Content-Length`, as streamed bodies already were (RFC 9112 section 6.2).
+- HTTP/1.1: a response with `Transfer-Encoding: gzip, chunked`, or with
+  `gzip` and `chunked` in two fields, was not dechunked: the chunk framing
+  came back as the body, and on a kept-open connection the request waited
+  for `recv_timeout`. hackney now removes the chunked framing whenever
+  chunked is the last transfer coding, reads a response whose last coding
+  is not chunked until the server closes, and refuses chunked applied
+  twice with `{error, invalid_transfer_encoding}`. Other transfer codings
+  are left on the body (RFC 9112 sections 6.1 and 6.3).
 
 4.14.0 - 2026-12-15
 -------------------

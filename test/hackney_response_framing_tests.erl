@@ -216,3 +216,110 @@ serve(S, [Resp | Rest]) ->
 
 url(Port) ->
     "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/".
+
+%% Transfer-Encoding with chunked last (RFC 9112 sections 6.1 and 6.3)
+
+chunked_last_test_() ->
+    Wiki = <<"4\r\nWiki\r\n0\r\n\r\n">>,
+    [?_assertEqual({ok, <<"Wiki">>, <<>>},
+                   body(<<"Transfer-Encoding: gzip, chunked\r\n">>, Wiki)),
+     ?_assertEqual({ok, <<"Wiki">>, <<>>},
+                   body(<<"Transfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n">>, Wiki)),
+     ?_assertEqual({ok, <<"Wiki">>, <<>>},
+                   body(<<"Transfer-Encoding: Gzip ,  Chunked\r\n">>, Wiki)),
+     ?_assertEqual({ok, <<"Wiki">>, <<>>},
+                   body(<<"Transfer-Encoding: gzip, chunked\r\nContent-Length: 3\r\n">>, Wiki)),
+     ?_assertEqual({error, invalid_transfer_encoding},
+                   body(<<"Transfer-Encoding: chunked, chunked\r\n">>, Wiki)),
+     ?_assertEqual({error, invalid_transfer_encoding},
+                   body(<<"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n">>, Wiki)),
+     %% chunked not last: the body runs until the server closes.
+     ?_assertEqual(close, framing(<<"Transfer-Encoding: chunked, gzip\r\n">>, Wiki)),
+     ?_assertEqual(close, framing(<<"Transfer-Encoding: gzip\r\nContent-Length: 4\r\n">>, Wiki)),
+     %% Bodies cut before their end, so the parser is still reading them.
+     ?_assertEqual(chunked, framing(<<"Transfer-Encoding: gzip, chunked\r\n">>,
+                                    <<"4\r\nWiki\r\n">>)),
+     ?_assertEqual(length, framing(<<"Content-Length: 10\r\n">>, <<"Wiki">>))].
+
+%% The framing the parser chose for a 200 response with these header lines.
+framing(HeaderLines, Body) ->
+    P = headers_done(<<"HTTP/1.1 200 OK\r\n", HeaderLines/binary, "\r\n", Body/binary>>),
+    {ok, _Data, P2} = hackney_http:execute(P),
+    hackney_http:get(P2, body_framing).
+
+chunked_last_wire_test_() ->
+    {setup,
+     fun() -> {ok, _} = application:ensure_all_started(hackney), ok end,
+     fun(_) -> ok end,
+     [{"gzip, chunked: with_body dechunks without waiting for the timeout",
+       ?_test(prompt(fun(Url) ->
+                         {ok, 200, _, Body} = hackney:request(get, Url, [], <<>>, opts()),
+                         Body
+                     end))},
+      {"gzip, chunked: stream_body dechunks without waiting for the timeout",
+       ?_test(prompt(fun(Url) ->
+                         #{port := Port} = uri_string:parse(Url),
+                         {ok, Conn} = hackney:connect(hackney_tcp, "127.0.0.1", Port,
+                                                      [{pool, false}, {recv_timeout, 3000}]),
+                         {ok, 200, _, Conn} = hackney:send_request(Conn, {get, <<"/">>, [], <<>>}),
+                         Body = stream_all(Conn, <<>>),
+                         hackney:close(Conn),
+                         Body
+                     end))},
+      {"gzip, chunked: async dechunks without waiting for the timeout",
+       ?_test(prompt(fun(Url) ->
+                         {ok, Ref} = hackney:request(get, Url, [], <<>>, [async | opts()]),
+                         async_all(Ref, <<>>)
+                     end))},
+      {"HTTP/1.0 with Transfer-Encoding ends at the close, not as cut short",
+       fun http10_chunked_ends_at_close/0}]}.
+
+opts() ->
+    [{pool, false}, {recv_timeout, 3000}].
+
+%% The server answers with "gzip, chunked" and keeps the connection open: the
+%% body must be complete as soon as the last chunk is read.
+prompt(Read) ->
+    {Port, Server} = server([[<<"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n"
+                                "4\r\nWiki\r\n0\r\n\r\n">>]]),
+    try
+        T0 = erlang:monotonic_time(millisecond),
+        ?assertEqual(<<"Wiki">>, Read(url(Port))),
+        ?assert(erlang:monotonic_time(millisecond) - T0 < 1500)
+    after
+        Server ! stop
+    end.
+
+stream_all(Ref, Acc) ->
+    case hackney:stream_body(Ref) of
+        {ok, Data} -> stream_all(Ref, <<Acc/binary, Data/binary>>);
+        done -> Acc
+    end.
+
+async_all(Ref, Acc) ->
+    receive
+        {hackney_response, Ref, {status, _, _}} -> async_all(Ref, Acc);
+        {hackney_response, Ref, {headers, _}} -> async_all(Ref, Acc);
+        {hackney_response, Ref, done} -> Acc;
+        {hackney_response, Ref, Data} when is_binary(Data) ->
+            async_all(Ref, <<Acc/binary, Data/binary>>)
+    after 5000 -> timeout
+    end.
+
+%% An HTTP/1.0 body with Transfer-Encoding is read until the server closes
+%% (RFC 9112 6.1): that close ends the body, it does not cut it short.
+http10_chunked_ends_at_close() ->
+    {ok, L} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(L),
+    _ = spawn(fun() ->
+        {ok, S} = gen_tcp:accept(L, 5000),
+        {ok, _} = gen_tcp:recv(S, 0, 5000),
+        ok = gen_tcp:send(S, <<"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nraw">>),
+        gen_tcp:close(S)
+    end),
+    try
+        ?assertMatch({ok, 200, _, <<"raw">>},
+                     hackney:request(get, url(Port), [], <<>>, opts()))
+    after
+        gen_tcp:close(L)
+    end.

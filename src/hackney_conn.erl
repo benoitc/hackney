@@ -3311,9 +3311,9 @@ stream_body_chunk(#conn_data{parser = Parser} = Data) ->
 %% @private The peer closed the socket mid-body. That ends a body framed by
 %% the close itself; a chunked or Content-Length body is cut short.
 body_closed(#conn_data{parser = Parser} = Data) ->
-    case hackney_http:get(Parser, [transfer_encoding, content_length]) of
-        [<<"chunked">>, _] -> {error, closed};
-        [_, CLen] when is_integer(CLen) -> {error, closed};
+    case hackney_http:get(Parser, body_framing) of
+        chunked -> {error, closed};
+        length -> {error, closed};
         _ -> {done, Data#conn_data{socket = undefined}}
     end.
 
