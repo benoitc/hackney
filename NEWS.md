@@ -1,5 +1,14 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- Websocket connections now use the `ssl_options` you pass. Before, wss://
+  connections made without a proxy ignored them and used hackney's
+  defaults, so TLS versions, CA pins and `verify_none` had no effect.
+
 4.14.1 - 2026-12-16
 -------------------
 

@@ -511,7 +511,8 @@ do_connect(hackney_tcp, Host, Port, Opts, _SSLOpts, Timeout) ->
 do_connect(hackney_ssl, Host, Port, Opts, SSLOpts, Timeout) ->
     case hackney_happy:connect(Host, Port, Opts, Timeout) of
         {ok, TcpSocket} ->
-            AllSSLOpts = hackney_ssl:ssl_opts(Host, SSLOpts),
+            %% ssl_opts/2 reads the TLS options under the ssl_options key
+            AllSSLOpts = hackney_ssl:ssl_opts(Host, [{ssl_options, SSLOpts}]),
             case ssl:connect(TcpSocket, AllSSLOpts, Timeout) of
                 {ok, SSLSocket} ->
                     {ok, SSLSocket};
