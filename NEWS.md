@@ -23,6 +23,12 @@ Unreleased
   is not chunked until the server closes, and refuses chunked applied
   twice with `{error, invalid_transfer_encoding}`. Other transfer codings
   are left on the body (RFC 9112 sections 6.1 and 6.3).
+- Requests: a method or header name that is empty or holds a space, a tab,
+  a control byte or, in a header name, a colon is refused with
+  `{error, {invalid_method, Method}}` or
+  `{error, {invalid_header_name, Name}}` instead of being sent, since
+  servers and proxies would read such a line differently. Other characters
+  pass as before (RFC 9110 sections 5.1 and 9.1).
 
 4.14.0 - 2026-12-15
 -------------------
