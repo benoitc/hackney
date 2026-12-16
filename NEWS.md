@@ -29,6 +29,13 @@ Unreleased
   `{error, {invalid_header_name, Name}}` instead of being sent, since
   servers and proxies would read such a line differently. Other characters
   pass as before (RFC 9110 sections 5.1 and 9.1).
+- HTTP/1.1: a response header line without a colon was read as a header
+  with an empty value. It now fails the request with
+  `{error, invalid_header}`, as curl refuses it. A `Transfer-Encoding` or
+  `Content-Length` written with whitespace before its colon is still
+  ignored, as curl does, and now logged as a warning, since a proxy that
+  removes the whitespace would frame the response differently (RFC 9112
+  section 5).
 
 4.14.0 - 2026-12-15
 -------------------

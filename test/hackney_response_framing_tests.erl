@@ -9,6 +9,8 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+-export([log/2]).
+
 %% Parser
 
 status_code_must_be_three_digits_test_() ->
@@ -323,3 +325,73 @@ http10_chunked_ends_at_close() ->
     after
         gen_tcp:close(L)
     end.
+
+%% Field lines (RFC 9112 section 5)
+
+field_line_test_() ->
+    [?_assertEqual({error, invalid_header},
+                   header_result(<<"HTTP/1.1 200 OK\r\nX-No-Colon\r\n\r\n">>)),
+     ?_assertEqual(ok, header_result(<<"HTTP/1.1 200 OK\r\nX Bad@Name: v\r\n\r\n">>)),
+     ?_assertEqual(ok, header_result(<<"HTTP/1.1 200 OK\r\nX-Empty:\r\n\r\n">>))].
+
+header_result(Resp) ->
+    {response, _, _, _, P} = hackney_http:execute(hackney_http:parser([response]), Resp),
+    all_headers(hackney_http:execute(P)).
+
+all_headers({header, _, P}) -> all_headers(hackney_http:execute(P));
+all_headers({headers_complete, _}) -> ok;
+all_headers({error, _} = Error) -> Error.
+
+field_line_wire_test_() ->
+    {setup,
+     fun() -> {ok, _} = application:ensure_all_started(hackney), ok end,
+     fun(_) -> ok end,
+     [{"a line without a colon fails the response",
+       fun no_colon_fails/0},
+      {"Transfer-Encoding with a space before the colon is ignored and logged",
+       fun spaced_te_ignored_and_logged/0}]}.
+
+no_colon_fails() ->
+    {Port, Server} = server([[<<"HTTP/1.1 200 OK\r\nX-No-Colon\r\nContent-Length: 2\r\n\r\nok">>]]),
+    try
+        ?assertEqual({error, invalid_header},
+                     hackney:request(get, url(Port), [], <<>>, opts()))
+    after
+        Server ! stop
+    end.
+
+%% Framed by Content-Length, as curl does, and one warning naming the field.
+spaced_te_ignored_and_logged() ->
+    ok = logger:add_handler(framing_test_handler, ?MODULE,
+                            #{level => warning, config => #{pid => self()}}),
+    {Port, Server} = server([[<<"HTTP/1.1 200 OK\r\nTransfer-Encoding : chunked\r\n"
+                                "Content-Length: 4\r\n\r\nWiki">>]]),
+    try
+        ?assertMatch({ok, 200, _, <<"Wiki">>},
+                     hackney:request(get, url(Port), [], <<>>, opts())),
+        receive
+            {log, Text} ->
+                ?assertNotEqual(nomatch, binary:match(Text, <<"transfer-encoding">>))
+        after 2000 ->
+            error(no_warning)
+        end
+    after
+        logger:remove_handler(framing_test_handler),
+        Server ! stop
+    end.
+
+%% logger handler: forward hackney's warnings to the test process.
+log(#{level := warning, msg := Msg, meta := Meta}, #{config := #{pid := Pid}}) ->
+    case maps:get(domain, Meta, []) of
+        [hackney | _] ->
+            Text = case Msg of
+                       {Format, Args} when is_list(Args) -> io_lib:format(Format, Args);
+                       {string, S} -> S;
+                       Other -> io_lib:format("~p", [Other])
+                   end,
+            Pid ! {log, iolist_to_binary(Text)};
+        _ ->
+            ok
+    end;
+log(_Event, _Config) ->
+    ok.

@@ -202,10 +202,13 @@ You get:
 | Status code that is not three digits | `{error, bad_request}` |
 | `Content-Length` that is not a plain number (a sign counts), or two different values | `{error, invalid_content_length}` |
 | Chunk size followed by anything but whitespace, an extension or the end of the line | `{error, invalid_chunk_size}` |
+| Header line without a colon | `{error, invalid_header}` |
 
 A response with both `Transfer-Encoding` and `Content-Length`, or an
 HTTP/1.0 response with `Transfer-Encoding`, is still read, but its connection
-is not reused. hackney removes the chunked framing when chunked is the last
+is not reused. A `Transfer-Encoding` or `Content-Length` written with
+whitespace before its colon is ignored, as curl does, and logged as a
+warning. hackney removes the chunked framing when chunked is the last
 transfer coding; another transfer coding, such as `gzip` in
 `Transfer-Encoding: gzip, chunked`, is left on the body you receive. Neither is a connection that receives bytes after a response
 is complete.
