@@ -423,7 +423,7 @@ request(Pid, Method, Path, Headers, Body, Timeout) ->
 -spec request(pid(), binary(), binary(), list(), binary() | iolist(), timeout(), list()) ->
     {ok, integer(), list()} | {ok, integer(), list(), binary()} | {error, term()}.
 request(Pid, Method, Path, Headers, Body, Timeout, ReqOpts) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {request, Method, Path, Headers, Body, ReqOpts}, Timeout);
         Err -> Err
     end.
@@ -468,17 +468,53 @@ valid_request_target(_) ->
 %% serialized into the request line. The method sits on the same line as the
 %% path, so a caller-influenced method carrying CR/LF/NUL could inject headers
 %% or split the request just as a bad path could.
-valid_request_line(Method, Path) ->
+valid_request(Method, Path, Headers) ->
     case valid_method(Method) of
-        ok -> valid_request_target(Path);
-        Error -> Error
+        ok ->
+            case valid_request_target(Path) of
+                ok -> valid_field_names(Headers);
+                Error -> Error
+            end;
+        Error ->
+            Error
     end.
 
+%% RFC 9110 section 9.1: method = token. Refused: an empty method, or one
+%% holding whitespace or a control byte, which would change how the request
+%% line is read. Other characters pass.
 valid_method(Method) ->
-    case binary:match(hackney_bstr:to_binary(Method), [<<"\r">>, <<"\n">>, <<0>>]) of
-        nomatch -> ok;
-        _ -> {error, {invalid_method, Method}}
+    case breaks_line(hackney_bstr:to_binary(Method), false) of
+        false -> ok;
+        true -> {error, {invalid_method, Method}}
     end.
+
+%% RFC 9110 section 5.1: field-name = token. Refused: an empty name, or one
+%% holding whitespace, ':' or a control byte, which would change how the
+%% field line is read. Other characters pass.
+valid_field_names(Headers) when is_list(Headers) ->
+    valid_field_names_(Headers);
+valid_field_names(Headers) ->
+    try hackney_headers:to_list(Headers) of
+        List -> valid_field_names_(List)
+    catch
+        _:_ -> ok
+    end.
+
+valid_field_names_([]) ->
+    ok;
+valid_field_names_([{Name, _} | Rest]) ->
+    case breaks_line(hackney_bstr:to_binary(Name), true) of
+        false -> valid_field_names_(Rest);
+        true -> {error, {invalid_header_name, Name}}
+    end;
+valid_field_names_([_ | Rest]) ->
+    valid_field_names_(Rest).
+
+breaks_line(<<>>, _IsName) ->
+    true;
+breaks_line(Bin, IsName) ->
+    lists:any(fun(C) -> C =< 32 orelse C =:= 127 orelse (IsName andalso C =:= $:) end,
+              binary_to_list(Bin)).
 
 %% @doc Send an HTTP/3 request and return headers immediately.
 %% Returns {ok, Status, Headers} and allows subsequent stream_body/1 calls.
@@ -488,7 +524,7 @@ valid_method(Method) ->
 -spec request_streaming(pid(), binary(), binary(), list(), binary() | iolist()) ->
     {ok, integer(), list()} | {ok, integer(), list(), pid()} | {error, term()}.
 request_streaming(Pid, Method, Path, Headers, Body) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {request_streaming, Method, Path, Headers, Body}, infinity);
         Err -> Err
     end.
@@ -504,7 +540,7 @@ send_request_headers(Pid, Method, Path, Headers) ->
 %% send_timeout is used (HTTP/2 flow-control deadline for the body chunks).
 -spec send_request_headers(pid(), binary(), binary(), list(), list()) -> ok | {error, term()}.
 send_request_headers(Pid, Method, Path, Headers, ReqOpts) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {send_headers, Method, Path, Headers, ReqOpts}, infinity);
         Err -> Err
     end.
@@ -531,7 +567,7 @@ start_response(Pid) ->
 -spec open_h2_stream(pid(), binary(), binary(), list(), pid(), map()) ->
     {ok, pid(), pos_integer()} | {error, term()}.
 open_h2_stream(Pid, Method, Path, Headers, HandlerPid, Opts) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {open_h2_stream, Method, Path, Headers, HandlerPid, Opts}, infinity);
         Err -> Err
     end.
@@ -575,7 +611,7 @@ request_async(Pid, Method, Path, Headers, Body, AsyncMode, StreamTo) ->
 -spec request_async(pid(), binary(), binary(), list(), binary() | iolist(), true | once, pid(), boolean()) ->
     {ok, pid()} | {error, term()}.
 request_async(Pid, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowRedirect) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {request_async, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowRedirect});
         Err -> Err
     end.
@@ -583,7 +619,7 @@ request_async(Pid, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowRedir
 -spec request_async(pid(), binary(), binary(), list(), binary() | iolist(), true | once, pid(), boolean(), list()) ->
     {ok, pid()} | {error, term()}.
 request_async(Pid, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowRedirect, ReqOpts) ->
-    case valid_request_line(Method, Path) of
+    case valid_request(Method, Path, Headers) of
         ok -> safe_call(Pid, {request_async, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowRedirect, ReqOpts});
         Err -> Err
     end.
