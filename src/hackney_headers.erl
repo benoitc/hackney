@@ -277,13 +277,15 @@ parse_media_type(Data, Fun) ->
 %% value names no authority. A value that is not an authority (RFC 3986
 %% section 3.2) is refused: userinfo, which `:authority' must not carry,
 %% whitespace, control bytes, a path, query or fragment, or non-ASCII
-%% bytes (an IDN goes in its ASCII form).
+%% bytes (an IDN goes in its ASCII form). Host is a singleton field
+%% (RFC 9110 section 5.3): two of them are refused.
 -spec host_authority(headers_list()) ->
   none | {ok, binary()} | {error, {invalid_host, term()}}.
 host_authority(Headers) ->
   case [V || {K, V} <- Headers, is_host_name(K)] of
     [] -> none;
-    [Value | _] -> authority_value(Value)
+    [Value] -> authority_value(Value);
+    [_, _ | _] -> {error, {invalid_host, duplicate}}
   end.
 
 is_host_name(Name) when is_binary(Name); is_list(Name); is_atom(Name) ->

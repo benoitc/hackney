@@ -10,7 +10,8 @@
 %%% sends that Host. HTTP/2 and HTTP/3 carry the authority in the
 %%% :authority pseudo-header instead (RFC 9113 8.3.1, RFC 9114 4.3.1), so
 %%% the caller's Host must become :authority, and no host field may go out
-%%% next to it.
+%%% next to it. Host is a singleton field (RFC 9110 5.3, RFC 9112 3.2): a
+%%% request with two is refused before anything is sent.
 -module(hackney_authority_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -56,6 +57,11 @@ host_authority_test_() ->
                    <<"vhost.example#f">>, <<"v", 0, "host">>,
                    <<"v\x7fhost">>, <<"v", 16#c3, 16#a9, "host">>]]].
 
+duplicate_host_authority_test() ->
+    ?assertEqual({error, {invalid_host, duplicate}},
+                 hackney_headers:host_authority([{<<"Host">>, ?VHOST},
+                                                 {<<"host">>, ?VHOST}])).
+
 %%====================================================================
 %% HTTP/1.1
 %%====================================================================
@@ -67,7 +73,9 @@ http1_test_() ->
      [{timeout, 30, {"a Host override is sent once",
                      fun h1_override_sent_once/0}},
       {timeout, 30, {"without an override Host is the URL authority",
-                     fun h1_default_host/0}}]}.
+                     fun h1_default_host/0}},
+      {timeout, 30, {"two Host headers are refused before sending",
+                     fun h1_duplicate_refused/0}}]}.
 
 h1_override_sent_once() ->
     with_h1_server(fun(Port) ->
@@ -80,6 +88,19 @@ h1_default_host() ->
     with_h1_server(fun(Port) ->
         ?assertEqual([iolist_to_binary(["127.0.0.1:", integer_to_list(Port)])],
                      h1_request(Port, []))
+    end).
+
+h1_duplicate_refused() ->
+    with_h1_server(fun(Port) ->
+        URL = h1_url(Port),
+        ?assertEqual({error, {invalid_host, duplicate}},
+                     hackney:request(get, URL, [{<<"Host">>, ?VHOST},
+                                                {<<"host">>, <<"other.example">>}],
+                                     <<>>, [{pool, false}, with_body])),
+        receive
+            {h1_request, _} = Seen -> error({request_sent, Seen})
+        after 200 -> ok
+        end
     end).
 
 h1_request(Port, Headers) ->
@@ -168,6 +189,8 @@ http2_test_() ->
                      fun h2_send_request_default/0}},
       {timeout, 30, {"an invalid Host is refused before a stream opens",
                      fun h2_invalid_host/0}},
+      {timeout, 30, {"two Host headers are refused before a stream opens",
+                     fun h2_duplicate_host/0}},
       {timeout, 30, {"requests sharing a connection each carry their own Host",
                      fun h2_shared_connection/0}},
       {timeout, 30, {"a redirect to another host does not carry the override",
@@ -235,6 +258,15 @@ h2_invalid_host() ->
         ?assertEqual({error, {invalid_host, Bad}},
                      hackney:request(get, h2_url(Port, <<"/">>),
                                      [{<<"Host">>, Bad}], <<>>, h2_opts())),
+        assert_no_request()
+    end).
+
+h2_duplicate_host() ->
+    with_h2_server(fun(Port) ->
+        ?assertEqual({error, {invalid_host, duplicate}},
+                     hackney:request(get, h2_url(Port, <<"/">>),
+                                     [{<<"Host">>, ?VHOST}, {<<"host">>, ?VHOST}],
+                                     <<>>, h2_opts())),
         assert_no_request()
     end).
 
@@ -383,7 +415,8 @@ http3_test_() ->
                    fun h3_override_streaming/2},
                   {"hackney_h3:request/5 sends a Host override as :authority",
                    fun h3_direct_override/2},
-                  {"an invalid Host is refused", fun h3_invalid_host/2}]]
+                  {"an invalid Host is refused", fun h3_invalid_host/2},
+                  {"two Host headers are refused", fun h3_duplicate_host/2}]]
      end}.
 
 h3_override(S1, _S2) ->
@@ -416,6 +449,16 @@ h3_invalid_host(S1, _S2) ->
                                  hackney_h3_test_server:hackney_opts())),
     ?assertEqual({error, {invalid_host, Bad}},
                  hackney_h3:request(get, URL, [{<<"host">>, Bad}], <<>>,
+                                    hackney_h3_test_server:h3_opts())).
+
+h3_duplicate_host(S1, _S2) ->
+    URL = hackney_h3_test_server:url(S1, <<"/headers">>),
+    Headers = [{<<"Host">>, ?VHOST}, {<<"host">>, <<"other.example">>}],
+    ?assertEqual({error, {invalid_host, duplicate}},
+                 hackney:request(get, URL, Headers, <<>>,
+                                 hackney_h3_test_server:hackney_opts())),
+    ?assertEqual({error, {invalid_host, duplicate}},
+                 hackney_h3:request(get, URL, Headers, <<>>,
                                     hackney_h3_test_server:h3_opts())).
 
 h3_get(Server, Path, Headers) ->

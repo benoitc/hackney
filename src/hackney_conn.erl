@@ -472,8 +472,13 @@ valid_request(Method, Path, Headers) ->
     case valid_method(Method) of
         ok ->
             case valid_request_target(Path) of
-                ok -> valid_field_names(Headers);
-                Error -> Error
+                ok ->
+                    case valid_field_names(Headers) of
+                        ok -> single_host(Headers);
+                        Error -> Error
+                    end;
+                Error ->
+                    Error
             end;
         Error ->
             Error
@@ -509,6 +514,26 @@ valid_field_names_([{Name, _} | Rest]) ->
     end;
 valid_field_names_([_ | Rest]) ->
     valid_field_names_(Rest).
+
+%% RFC 9110 section 5.3: Host is a singleton field, and RFC 9112 section 3.2
+%% has a server reject a request with two. HTTP/2 and HTTP/3 could not tell
+%% which one is the :authority. Refused on every protocol before sending.
+single_host(Headers) when is_list(Headers) ->
+    case [N || {N, _} <- Headers, is_host_field(N)] of
+        [_, _ | _] -> {error, {invalid_host, duplicate}};
+        _ -> ok
+    end;
+single_host(Headers) ->
+    try hackney_headers:to_list(Headers) of
+        List -> single_host(List)
+    catch
+        _:_ -> ok
+    end.
+
+is_host_field(Name) when is_binary(Name); is_list(Name); is_atom(Name) ->
+    hackney_bstr:to_lower(hackney_bstr:to_binary(Name)) =:= <<"host">>;
+is_host_field(_) ->
+    false.
 
 breaks_line(<<>>, _IsName) ->
     true;

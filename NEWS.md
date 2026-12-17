@@ -13,6 +13,11 @@ Unreleased
   next to it (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1). A `Host`
   that is not a valid authority, such as one with userinfo, a path or
   whitespace, is refused with `{error, {invalid_host, Value}}`.
+- A request with two `Host` headers was sent with both on HTTP/1.1, which
+  servers must reject (RFC 9112 section 3.2), and HTTP/2 or HTTP/3 could
+  not tell which one to use. It is now refused on every protocol with
+  `{error, {invalid_host, duplicate}}` before anything is sent (RFC 9110
+  section 5.3).
 
 4.14.2 - 2026-12-17
 -------------------
