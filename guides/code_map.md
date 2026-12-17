@@ -26,7 +26,7 @@ so `hackney_pool` below means `test/hackney_pool_tests.erl`.
 
 | Concept | Modules | Tests |
 |---------|---------|-------|
-| Public API | `hackney` | `hackney_integration`, `hackney_query`, `hackney_redirect`, `hackney_send_request` |
+| Public API | `hackney` | `hackney_integration`, `hackney_query`, `hackney_redirect`, `hackney_send_request`, `hackney_authority` (Host and `:authority` on every protocol) |
 | Connection process | `hackney_conn`, `hackney_conn_sup` | `hackney_conn`, `hackney_direct_owner`, `hackney_close_hang`, `hackney_recv_timeout`, `hackney_no_body_reuse`, `hackney_h1_reuse`, `hackney_h1_unsolicited`, `hackney_conn_request_injection` |
 | Pool and concurrency | `hackney_pool`, `hackney_load_regulation`, `hackney_keepalive` | `hackney_pool`, `hackney_pool_fault`, `hackney_pool_h2h3_fault`, `hackney_pool_chaos`, `hackney_pool_safety`, `hackney_load_regulation`, `hackney_pool_checkout_idle`, `hackney_pool_held_idle`, `hackney_conn_upgrade_idle`, `hackney_pool_max_keepalive` |
 | HTTP/1.1 wire format | `hackney_http`, `hackney_headers`, `hackney_multipart`, `hackney_cookie`, `hackney_deflate` | `hackney_http`, `hackney_response_framing`, `hackney_request_te`, `hackney_header_limits`, `hackney_chunk_limit`, `hackney_max_body_size`, `hackney_multipart` |
