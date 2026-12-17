@@ -31,6 +31,9 @@ chunked before another coding fails with
 A method or header name that is empty or holds a space, a tab, a control
 byte or, in a header name, a colon is refused before anything is sent, with
 `{error, {invalid_method, Method}}` or `{error, {invalid_header_name, Name}}`.
+A request with two `Host` headers is refused the same way, with
+`{error, {invalid_host, duplicate}}`: servers must reject it (RFC 9112
+section 3.2).
 
 ### Form-Encoded Body
 
