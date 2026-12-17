@@ -6,6 +6,7 @@
 
 -include_lib("eunit/include/eunit.hrl").
 -include("hackney_lib.hrl").
+-include_lib("public_key/include/public_key.hrl").
 
 %%====================================================================
 %% Test fixtures
@@ -1198,3 +1199,127 @@ ws_frame_types_test_() ->
            end}
          ]
      end}.
+
+%%====================================================================
+%% TLS options on wss:// connections
+%%====================================================================
+
+%% The caller's ssl_options reach the TLS handshake of a direct wss://
+%% connection. The server certificate is signed by a test root that the
+%% default trust store does not know, so only a caller option lets the
+%% connection through.
+ws_tls_options_test_() ->
+    {setup,
+     fun() ->
+         {ok, _} = application:ensure_all_started(hackney),
+         tls_test_certs()
+     end,
+     fun(_) -> ok end,
+     fun({ServerConf, CaCerts}) ->
+         [{"default options refuse an unknown CA",
+           fun() ->
+               {Port, _} = start_tls_ws_server(ServerConf),
+               ?assertMatch({error, {tls_alert, {unknown_ca, _}}},
+                            hackney:ws_connect(wss_url(Port)))
+           end},
+          {"verify_none is honoured and SNI sent",
+           fun() ->
+               {Port, Info} = start_tls_ws_server(ServerConf),
+               {ok, Ws} = hackney:ws_connect(
+                            wss_url(Port),
+                            [{ssl_options, [{verify, verify_none}]}]),
+               ?assertEqual({ok, {text, <<"hello">>}}, hackney:ws_recv(Ws, 5000)),
+               %% RFC 6455 section 4.1: the client sends SNI
+               ?assertMatch(#{sni_hostname := "localhost"}, Info()),
+               hackney:ws_close(Ws)
+           end},
+          {"a cacerts pin is honoured",
+           fun() ->
+               {Port, _} = start_tls_ws_server(ServerConf),
+               {ok, Ws} = hackney:ws_connect(
+                            wss_url(Port),
+                            [{ssl_options, [{cacerts, CaCerts}]}]),
+               ?assertEqual({ok, {text, <<"hello">>}}, hackney:ws_recv(Ws, 5000)),
+               hackney:ws_close(Ws)
+           end},
+          {"versions is honoured",
+           fun() ->
+               {Port, Info} = start_tls_ws_server(ServerConf),
+               {ok, Ws} = hackney:ws_connect(
+                            wss_url(Port),
+                            [{ssl_options, [{verify, verify_none},
+                                            {versions, ['tlsv1.2']}]}]),
+               ?assertEqual({ok, {text, <<"hello">>}}, hackney:ws_recv(Ws, 5000)),
+               ?assertMatch(#{protocol := 'tlsv1.2'}, Info()),
+               hackney:ws_close(Ws)
+           end}
+         ]
+     end}.
+
+wss_url(Port) ->
+    "wss://localhost:" ++ integer_to_list(Port) ++ "/ws".
+
+%% Server options for a leaf naming localhost, and the CA certificates of
+%% its chain.
+tls_test_certs() ->
+    Key = {key, {namedCurve, secp256r1}},
+    San = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                       extnValue = [{dNSName, "localhost"}]},
+    #{server_config := ServerConf, client_config := ClientConf} =
+        public_key:pkix_test_data(
+          #{server_chain => #{root => [Key, {digest, sha256}],
+                              peer => [Key, {digest, sha256},
+                                       {extensions, [San]}]},
+            client_chain => #{root => [Key, {digest, sha256}],
+                              peer => [Key, {digest, sha256}]}}),
+    %% The client side trusts the server chain's CAs.
+    CaCerts = proplists:get_value(cacerts, ClientConf),
+    {proplists:delete(cacerts, ServerConf), CaCerts}.
+
+%% A TLS server for one connection: it answers the websocket upgrade, sends
+%% a text frame and reports the negotiated protocol. Returns the port and a
+%% fun that waits for that report.
+start_tls_ws_server(ServerConf) ->
+    {ok, LSock} = ssl:listen(0, [binary, {active, false}, {reuseaddr, true},
+                                 {ip, {127, 0, 0, 1}},
+                                 {versions, ['tlsv1.2', 'tlsv1.3']}
+                                 | ServerConf]),
+    {ok, {_, Port}} = ssl:sockname(LSock),
+    Parent = self(),
+    Ref = make_ref(),
+    _ = spawn(fun() ->
+        try
+            {ok, Sock0} = ssl:transport_accept(LSock, 5000),
+            {ok, Sock} = ssl:handshake(Sock0, 5000),
+            {ok, Info} = ssl:connection_information(Sock, [protocol, sni_hostname]),
+            Request = tls_recv_request(Sock, <<>>),
+            {match, [Key]} = re:run(Request, "(?i)sec-websocket-key:\\s*([^\\r]+)",
+                                    [{capture, [1], binary}]),
+            Accept = base64:encode(
+                       crypto:hash(sha, <<Key/binary,
+                                          "258EAFA5-E914-47DA-95CA-C5AB0DC85B11">>)),
+            ok = ssl:send(Sock, [<<"HTTP/1.1 101 Switching Protocols\r\n"
+                                   "Upgrade: websocket\r\n"
+                                   "Connection: Upgrade\r\n"
+                                   "Sec-WebSocket-Accept: ">>, Accept,
+                                 <<"\r\n\r\n">>, <<16#81, 5, "hello">>]),
+            Parent ! {Ref, maps:from_list(Info)},
+            _ = ssl:recv(Sock, 0, 5000),
+            ssl:close(Sock)
+        catch _:_ -> ok
+        after ssl:close(LSock)
+        end
+    end),
+    Wait = fun() ->
+        receive {Ref, I} -> I after 5000 -> timeout end
+    end,
+    {Port, Wait}.
+
+tls_recv_request(Sock, Acc) ->
+    case binary:match(Acc, <<"\r\n\r\n">>) of
+        nomatch ->
+            {ok, Data} = ssl:recv(Sock, 0, 5000),
+            tls_recv_request(Sock, <<Acc/binary, Data/binary>>);
+        _ ->
+            Acc
+    end.

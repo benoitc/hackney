@@ -511,7 +511,8 @@ do_connect(hackney_tcp, Host, Port, Opts, _SSLOpts, Timeout) ->
 do_connect(hackney_ssl, Host, Port, Opts, SSLOpts, Timeout) ->
     case hackney_happy:connect(Host, Port, Opts, Timeout) of
         {ok, TcpSocket} ->
-            AllSSLOpts = hackney_ssl:ssl_opts(Host, SSLOpts),
+            %% ssl_opts/2 reads the TLS options under the ssl_options key
+            AllSSLOpts = hackney_ssl:ssl_opts(Host, [{ssl_options, sni_opts(Host, SSLOpts)}]),
             case ssl:connect(TcpSocket, AllSSLOpts, Timeout) of
                 {ok, SSLSocket} ->
                     {ok, SSLSocket};
@@ -521,6 +522,21 @@ do_connect(hackney_ssl, Host, Port, Opts, SSLOpts, Timeout) ->
             end;
         Error ->
             Error
+    end.
+
+%% @private The server name to send (RFC 6455 section 4.1): the caller's
+%% server_name_indication (a name or `disable') wins, else Host, and none
+%% for an IP literal (RFC 6066 section 3). hackney's defaults set it, but
+%% not the ones built for `{verify, verify_none}'.
+sni_opts(Host, SSLOpts) ->
+    case lists:keymember(server_name_indication, 1, SSLOpts) of
+        true ->
+            SSLOpts;
+        false ->
+            case hackney_url:is_ip_literal(Host) of
+                true -> SSLOpts;
+                false -> [{server_name_indication, Host} | SSLOpts]
+            end
     end.
 
 %% @private Connect through HTTP CONNECT proxy
