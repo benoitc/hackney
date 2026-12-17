@@ -1,5 +1,35 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/2 and HTTP/3: a `Host` header you set was dropped and the request
+  went out with the URL host as `:authority`. Pinning an IP address while
+  naming the real host, or reaching a virtual host, worked over HTTP/1.1
+  but strict servers answered HTTP/2 and HTTP/3 requests with 400. Your
+  `Host` is now the request's `:authority`, and no `host` field is sent
+  next to it (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1). A `Host`
+  that is not a valid authority, such as one with userinfo, a path or
+  whitespace, is refused with `{error, {invalid_host, Value}}`.
+- A request with two `Host` headers was sent with both on HTTP/1.1, which
+  servers must reject (RFC 9112 section 3.2), and HTTP/2 or HTTP/3 could
+  not tell which one to use. It is now refused on every protocol with
+  `{error, {invalid_host, duplicate}}` before anything is sent (RFC 9110
+  section 5.3).
+- HTTP/3: `:authority` left out a non-default port, so a request to
+  `https://example.com:8443/` named `example.com`. The port is now kept.
+  An IPv6 address in an `:authority` or `Host` that hackney builds itself,
+  as for `send_request/2` without a `Host` header, now goes in brackets
+  (RFC 3986 section 3.2.2).
+- HTTP/3: `hackney_h3:request/5` and the low-level `hackney_h3` send
+  functions failed with `{error, {invalid_field, Name, _}}` when a header
+  name had an uppercase letter, or when you set a header such as
+  `Connection` or `Transfer-Encoding`. Names are now sent in lowercase and
+  those headers dropped, as `hackney:request` already did (RFC 9114
+  section 4.2).
+
 4.14.2 - 2026-12-17
 -------------------
 

@@ -472,8 +472,13 @@ valid_request(Method, Path, Headers) ->
     case valid_method(Method) of
         ok ->
             case valid_request_target(Path) of
-                ok -> valid_field_names(Headers);
-                Error -> Error
+                ok ->
+                    case valid_field_names(Headers) of
+                        ok -> single_host(Headers);
+                        Error -> Error
+                    end;
+                Error ->
+                    Error
             end;
         Error ->
             Error
@@ -509,6 +514,26 @@ valid_field_names_([{Name, _} | Rest]) ->
     end;
 valid_field_names_([_ | Rest]) ->
     valid_field_names_(Rest).
+
+%% RFC 9110 section 5.3: Host is a singleton field, and RFC 9112 section 3.2
+%% has a server reject a request with two. HTTP/2 and HTTP/3 could not tell
+%% which one is the :authority. Refused on every protocol before sending.
+single_host(Headers) when is_list(Headers) ->
+    case [N || {N, _} <- Headers, is_host_field(N)] of
+        [_, _ | _] -> {error, {invalid_host, duplicate}};
+        _ -> ok
+    end;
+single_host(Headers) ->
+    try hackney_headers:to_list(Headers) of
+        List -> single_host(List)
+    catch
+        _:_ -> ok
+    end.
+
+is_host_field(Name) when is_binary(Name); is_list(Name); is_atom(Name) ->
+    hackney_bstr:to_lower(hackney_bstr:to_binary(Name)) =:= <<"host">>;
+is_host_field(_) ->
+    false.
 
 breaks_line(<<>>, _IsName) ->
     true;
@@ -861,7 +886,7 @@ init([DefaultOwner, Opts]) ->
     Transport = maps:get(transport, Opts, hackney_tcp),
 
     %% Compute netloc for Host header
-    Netloc = compute_netloc(Host, Port, Transport),
+    Netloc = hackney_url:authority(Host, Port, Transport),
 
     %% Check if a pre-established socket is provided (e.g., from proxy)
     Socket = maps:get(socket, Opts, undefined),
@@ -1462,17 +1487,21 @@ connected({call, From}, {open_h2_stream, Method, Path, Headers, HandlerPid, Opts
     %% Open a stream routed to HandlerPid (gRPC bidi). The handler owns the
     %% stream end to end; we do not track it in h2_streams. Returns the
     %% h2_connection pid + stream id so the handler drives it directly.
-    {_, _, H2Headers} = build_h2_request_headers(Method, Path, Headers, Data),
     FlowControl = maps:get(flow_control, Opts, auto),
     StreamOpts = #{handler => HandlerPid, flow_control => FlowControl},
-    Reply = try
-        case h2_connection:send_request_headers(H2Conn, H2Headers, false, StreamOpts) of
-            {ok, StreamId} -> {ok, H2Conn, StreamId};
-            {error, _} = E -> E
-        end
-    catch
-        exit:{ExitReason, _} -> {error, {closed, ExitReason}};
-        exit:ExitReason      -> {error, {closed, ExitReason}}
+    Reply = case build_h2_request_headers(Method, Path, Headers, Data) of
+        {ok, _, _, H2Headers} ->
+            try
+                case h2_connection:send_request_headers(H2Conn, H2Headers, false, StreamOpts) of
+                    {ok, StreamId} -> {ok, H2Conn, StreamId};
+                    {error, _} = E -> E
+                end
+            catch
+                exit:{ExitReason, _} -> {error, {closed, ExitReason}};
+                exit:ExitReason      -> {error, {closed, ExitReason}}
+            end;
+        {error, _} = E ->
+            E
     end,
     {keep_state_and_data, [{reply, From, Reply}]};
 
@@ -2718,17 +2747,6 @@ write_request(Method, Path, FinalHeaders, Body, Data) ->
             end;
         {error, Reason} ->
             {error, Reason}
-    end.
-
-%% @private Compute netloc for Host header
-compute_netloc(Host, Port, Transport) ->
-    HostBin = hackney_bstr:to_binary(Host),
-    case {Transport, Port} of
-        {hackney_tcp, 80} -> HostBin;
-        {hackney_ssl, 443} -> HostBin;
-        _ ->
-            PortBin = integer_to_binary(Port),
-            <<HostBin/binary, ":", PortBin/binary>>
     end.
 
 %% @private Build request headers
@@ -4047,9 +4065,16 @@ do_h2_send(From, _Method, _Path, _Headers, _Body, _StreamState, _Mode, _SendTime
     %% would ignore a new stream, so refuse it here; nothing was sent.
     {keep_state_and_data, [{reply, From, {error, {goaway, ErrorCode}}}]};
 do_h2_send(From, Method, Path, Headers, Body, StreamState, Mode, SendTimeout, Data) ->
+    case build_h2_request_headers(Method, Path, Headers, Data) of
+        {ok, MethodBin, PathBin, H2Headers} ->
+            do_h2_send_1(From, MethodBin, PathBin, H2Headers, Body, StreamState,
+                         Mode, SendTimeout, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h2_send_1(From, MethodBin, PathBin, H2Headers, Body, StreamState, Mode, SendTimeout, Data) ->
     #conn_data{h2_conn = H2Conn} = Data,
-    {MethodBin, PathBin, H2Headers} =
-        build_h2_request_headers(Method, Path, Headers, Data),
     BodyBin = case Body of
         B when is_binary(B) -> B;
         F when is_function(F, 0) -> F;
@@ -4147,9 +4172,15 @@ do_h2_send_headers(From, Method, Path, Headers0, ReqOpts, Data0) ->
     end.
 
 do_h2_send_headers_1(From, Method, Path, Headers, ReqOpts, Data) ->
+    case build_h2_request_headers(Method, Path, Headers, Data) of
+        {ok, MethodBin, PathBin, H2Headers} ->
+            do_h2_send_headers_2(From, MethodBin, PathBin, H2Headers, ReqOpts, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h2_send_headers_2(From, MethodBin, PathBin, H2Headers, ReqOpts, Data) ->
     #conn_data{h2_conn = H2Conn} = Data,
-    {MethodBin, PathBin, H2Headers} =
-        build_h2_request_headers(Method, Path, Headers, Data),
     %% Effective send_timeout for this stream's body chunks. Stored in the
     %% per-request field, set at every stream start, so an override never
     %% leaks into later requests; the connection default stays untouched.
@@ -4303,10 +4334,21 @@ handle_h2_read_body(From, #conn_data{h2_streams = Streams} = Data) ->
     end.
 
 %% @private Build the method/path/header list for an HTTP/2 request.
-%% Shared by the one-shot path (do_h2_send/8) and the streaming-body path
-%% (the {send_headers,...} http2 clause) so both emit identical pseudo-headers.
+%% Shared by the one-shot path (do_h2_send/9), the streaming-body path
+%% (the {send_headers,...} http2 clause) and open_h2_stream, so all emit
+%% identical pseudo-headers.
 build_h2_request_headers(Method, Path, Headers, Data) ->
     #conn_data{transport = Transport, host = Host, port = Port} = Data,
+    case request_authority(Headers, hackney_url:authority(Host, Port, Transport)) of
+        {ok, Authority} ->
+            {MethodBin, PathBin, H2Headers} =
+                build_h2_request_headers(Method, Path, Headers, Authority, Transport),
+            {ok, MethodBin, PathBin, H2Headers};
+        {error, _} = Error ->
+            Error
+    end.
+
+build_h2_request_headers(Method, Path, Headers, Authority, Transport) ->
     MethodBin = to_binary(Method),
     PathBin = case Path of
         <<>> -> <<"/">>;
@@ -4316,7 +4358,6 @@ build_h2_request_headers(Method, Path, Headers, Data) ->
         hackney_ssl -> <<"https">>;
         _ -> <<"http">>
     end,
-    Authority = build_authority(Host, Port, Transport),
     PseudoHeaders = [
         {<<":method">>, MethodBin},
         {<<":scheme">>, Scheme},
@@ -4326,13 +4367,16 @@ build_h2_request_headers(Method, Path, Headers, Data) ->
     H2Headers = PseudoHeaders ++ normalize_headers(Headers),
     {MethodBin, PathBin, H2Headers}.
 
-%% @private Build authority (host:port) for HTTP/2 :authority pseudo-header
-build_authority(Host, Port, Transport) ->
-    HostBin = to_binary(Host),
-    case {Transport, Port} of
-        {hackney_ssl, 443} -> HostBin;
-        {hackney_tcp, 80} -> HostBin;
-        _ -> <<HostBin/binary, ":", (integer_to_binary(Port))/binary>>
+%% @private The :authority of an HTTP/2 or HTTP/3 request: the caller's Host
+%% header when it has one, else Default, the authority of the connection.
+%% RFC 9113 8.3.1 and RFC 9114 4.3.1 carry the authority in :authority, and
+%% normalize_headers/1 drops Host, so a caller that sets Host to pin an IP
+%% or reach a virtual host gets the same request it gets over HTTP/1.1.
+request_authority(Headers, Default) ->
+    case hackney_headers:host_authority(Headers) of
+        none -> {ok, Default};
+        {ok, _} = Ok -> Ok;
+        {error, _} = Error -> Error
     end.
 
 %% @private Convert value to binary
@@ -4340,33 +4384,11 @@ to_binary(V) when is_binary(V) -> V;
 to_binary(V) when is_list(V) -> list_to_binary(V);
 to_binary(V) when is_atom(V) -> atom_to_binary(V, utf8).
 
-%% @private Normalize headers to binary key-value pairs for HTTP/2
-%% Also filters out Host header since :authority pseudo-header is used instead.
-%% Having both Host and :authority causes protocol_error on strict servers (e.g. Google).
-%% The connection-specific headers go too: RFC 9113 8.2.2 forbids them, so the h2
-%% layer refuses to send a block containing one and the request fails before it
-%% reaches the socket. They are perfectly legal in HTTP/1.1, and a caller cannot
-%% know which protocol ALPN picked, so hackney drops them here rather than failing
-%% requests that are valid for its own API.
+%% @private The caller's headers as HTTP/2 and HTTP/3 field lines: lowercase
+%% names, without Host (sent as :authority) and the connection-specific fields
+%% (see hackney_headers:multiplexed_fields/1).
 normalize_headers(Headers) ->
-    lists:filtermap(fun({K, V}) ->
-        KeyLower = hackney_bstr:to_lower(to_binary(K)),
-        case is_connection_specific(KeyLower) of
-            true -> false;
-            false -> {true, {KeyLower, to_binary(V)}}
-        end
-    end, Headers).
-
-%% @private Host is carried by :authority; the rest are the connection-specific
-%% header fields of RFC 9113 8.2.2. TE is left alone: it is allowed with the
-%% single value "trailers", and the h2 layer validates that itself.
-is_connection_specific(<<"host">>) -> true;
-is_connection_specific(<<"connection">>) -> true;
-is_connection_specific(<<"keep-alive">>) -> true;
-is_connection_specific(<<"proxy-connection">>) -> true;
-is_connection_specific(<<"transfer-encoding">>) -> true;
-is_connection_specific(<<"upgrade">>) -> true;
-is_connection_specific(_) -> false.
+    hackney_headers:multiplexed_fields(Headers).
 
 %% @private Handle a {h2, Conn, Event} owner message from the h2 library.
 handle_h2_event({informational, _StreamId, _Status, _Headers}, Data) ->
@@ -4950,6 +4972,10 @@ h2_abort_replies(Err, Streams) ->
 %% HTTP/3 Support Functions
 %%====================================================================
 
+%% @private The :authority of an HTTP/3 request (see request_authority/2).
+h3_request_authority(Headers, #conn_data{host = Host, port = Port, transport = Transport}) ->
+    request_authority(Headers, hackney_url:authority(Host, Port, Transport)).
+
 %% @private Send an HTTP/3 request
 %% Opens a stream, sends headers and optionally body
 do_h3_request(From, _Method, _Path, _Headers, _Body, #conn_data{h3_goaway = GoawayId})
@@ -4957,8 +4983,15 @@ do_h3_request(From, _Method, _Path, _Headers, _Body, #conn_data{h3_goaway = Goaw
     %% Draining after a GOAWAY: the peer would refuse a new stream.
     {keep_state_and_data, [{reply, From, {error, {goaway, no_error}}}]};
 do_h3_request(From, Method, Path, Headers, Body, Data) ->
+    case h3_request_authority(Headers, Data) of
+        {ok, Authority} ->
+            do_h3_request_1(From, Method, Path, Headers, Authority, Body, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h3_request_1(From, Method, Path, Headers, Authority, Body, Data) ->
     #conn_data{
-        host = Host,
         h3_conn = ConnRef,
         h3_streams = Streams
     } = Data,
@@ -4968,10 +5001,8 @@ do_h3_request(From, Method, Path, Headers, Body, Data) ->
         <<>> -> <<"/">>;
         _ -> to_binary(Path)
     end,
-    HostBin = to_binary(Host),
-
     %% Use hackney_h3 to send request
-    case hackney_h3:send_request(ConnRef, MethodBin, HostBin, PathBin, normalize_headers(Headers), Body) of
+    case hackney_h3:send_request(ConnRef, MethodBin, Authority, PathBin, normalize_headers(Headers), Body) of
         {ok, StreamId, _NewStreams} ->
             %% Track stream for response
             UpdatedStreams = maps:put(StreamId, {From, waiting_headers}, Streams),
@@ -4995,8 +5026,16 @@ do_h3_request_async(From, _Method, _Path, _Headers, _Body, _AsyncMode, _StreamTo
     %% Draining after a GOAWAY: the peer would refuse a new stream.
     {keep_state_and_data, [{reply, From, {error, {goaway, no_error}}}]};
 do_h3_request_async(From, Method, Path, Headers, Body, AsyncMode, StreamTo, Data) ->
+    case h3_request_authority(Headers, Data) of
+        {ok, Authority} ->
+            do_h3_request_async_1(From, Method, Path, Headers, Authority, Body,
+                                  AsyncMode, StreamTo, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h3_request_async_1(From, Method, Path, Headers, Authority, Body, AsyncMode, StreamTo, Data) ->
     #conn_data{
-        host = Host,
         h3_conn = ConnRef,
         h3_streams = Streams
     } = Data,
@@ -5006,13 +5045,11 @@ do_h3_request_async(From, Method, Path, Headers, Body, AsyncMode, StreamTo, Data
         <<>> -> <<"/">>;
         _ -> to_binary(Path)
     end,
-    HostBin = to_binary(Host),
-
     %% Use connection PID as async ref
     Ref = self(),
 
     %% Use hackney_h3 to send request
-    case hackney_h3:send_request(ConnRef, MethodBin, HostBin, PathBin, normalize_headers(Headers), Body) of
+    case hackney_h3:send_request(ConnRef, MethodBin, Authority, PathBin, normalize_headers(Headers), Body) of
         {ok, StreamId, _NewStreams} ->
             %% Track stream with async info
             StreamState = {waiting_headers_async, AsyncMode, StreamTo, Ref},
@@ -5039,8 +5076,15 @@ do_h3_request_streaming(From, _Method, _Path, _Headers, _Body, #conn_data{h3_goa
     %% Draining after a GOAWAY: the peer would refuse a new stream.
     {keep_state_and_data, [{reply, From, {error, {goaway, no_error}}}]};
 do_h3_request_streaming(From, Method, Path, Headers, Body, Data) ->
+    case h3_request_authority(Headers, Data) of
+        {ok, Authority} ->
+            do_h3_request_streaming_1(From, Method, Path, Headers, Authority, Body, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h3_request_streaming_1(From, Method, Path, Headers, Authority, Body, Data) ->
     #conn_data{
-        host = Host,
         h3_conn = ConnRef,
         h3_streams = Streams
     } = Data,
@@ -5050,10 +5094,8 @@ do_h3_request_streaming(From, Method, Path, Headers, Body, Data) ->
         <<>> -> <<"/">>;
         _ -> to_binary(Path)
     end,
-    HostBin = to_binary(Host),
-
     %% Use hackney_h3 to send request
-    case hackney_h3:send_request(ConnRef, MethodBin, HostBin, PathBin, normalize_headers(Headers), Body) of
+    case hackney_h3:send_request(ConnRef, MethodBin, Authority, PathBin, normalize_headers(Headers), Body) of
         {ok, StreamId, _NewStreams} ->
             %% Track stream for streaming response
             StreamState = {waiting_headers_streaming, From},
@@ -5088,8 +5130,15 @@ do_h3_send_headers(From, Method, Path, Headers0, Data0) ->
     end.
 
 do_h3_send_headers_1(From, Method, Path, Headers, Data) ->
+    case h3_request_authority(Headers, Data) of
+        {ok, Authority} ->
+            do_h3_send_headers_2(From, Method, Path, Headers, Authority, Data);
+        {error, _} = Error ->
+            {keep_state_and_data, [{reply, From, Error}]}
+    end.
+
+do_h3_send_headers_2(From, Method, Path, Headers, Authority, Data) ->
     #conn_data{
-        host = Host,
         h3_conn = ConnRef,
         h3_streams = Streams
     } = Data,
@@ -5099,10 +5148,8 @@ do_h3_send_headers_1(From, Method, Path, Headers, Data) ->
         <<>> -> <<"/">>;
         _ -> to_binary(Path)
     end,
-    HostBin = to_binary(Host),
-
     %% Use hackney_h3 to send headers only (Fin=false)
-    case hackney_h3:send_request_headers(ConnRef, MethodBin, HostBin, PathBin, normalize_headers(Headers)) of
+    case hackney_h3:send_request_headers(ConnRef, MethodBin, Authority, PathBin, normalize_headers(Headers)) of
         {ok, StreamId, _NewStreams} ->
             %% Track stream for response (will wait after body is sent)
             StreamState = {sending_body, From},

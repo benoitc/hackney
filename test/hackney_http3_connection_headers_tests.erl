@@ -26,7 +26,11 @@ connection_headers_test_() ->
           {"every connection-specific header is dropped, whatever the casing",
            {timeout, 30, fun() -> all_connection_headers_are_dropped(Server) end}},
           {"ordinary headers are still delivered",
-           {timeout, 30, fun() -> ordinary_headers_survive(Server) end}}]
+           {timeout, 30, fun() -> ordinary_headers_survive(Server) end}},
+          {"hackney_h3:request/5 sends header names in lowercase",
+           {timeout, 30, fun() -> direct_names_lowercased(Server) end}},
+          {"hackney_h3:request/5 drops connection-specific headers",
+           {timeout, 30, fun() -> direct_connection_headers_dropped(Server) end}}]
      end}.
 
 keep_alive_header_is_dropped(Server) ->
@@ -50,9 +54,34 @@ ordinary_headers_survive(Server) ->
     ?assertEqual(<<"application/json">>,
                  proplists:get_value(<<"accept">>, Received)).
 
+%% RFC 9114 4.2: field names are lowercase on the wire. The low-level
+%% hackney_h3 API used to pass names as given, and quic refused the request.
+direct_names_lowercased(Server) ->
+    Received = direct_request(Server, [{<<"X-Api-Version">>, <<"4">>},
+                                       {"Accept", "application/json"}]),
+    ?assertEqual(<<"4">>, proplists:get_value(<<"x-api-version">>, Received)),
+    ?assertEqual(<<"application/json">>,
+                 proplists:get_value(<<"accept">>, Received)).
+
+direct_connection_headers_dropped(Server) ->
+    Received = direct_request(Server, [{<<"Connection">>, <<"keep-alive">>},
+                                       {<<"Keep-Alive">>, <<"timeout=5">>},
+                                       {<<"Proxy-Connection">>, <<"keep-alive">>},
+                                       {<<"Transfer-Encoding">>, <<"chunked">>},
+                                       {<<"Upgrade">>, <<"websocket">>},
+                                       {<<"X-Api-Version">>, <<"4">>}]),
+    ?assertEqual([], connection_specific(Received)),
+    ?assertEqual(<<"4">>, proplists:get_value(<<"x-api-version">>, Received)).
+
 %%====================================================================
 %% Helpers
 %%====================================================================
+
+direct_request(Server, Headers) ->
+    URL = hackney_h3_test_server:url(Server, <<"/headers">>),
+    {ok, 200, _RespHeaders, Body} =
+        hackney_h3:request(get, URL, Headers, <<>>, hackney_h3_test_server:h3_opts()),
+    parse_headers(Body).
 
 %% Ask the server which headers reached it, as name/value pairs.
 request(Server, Headers) ->

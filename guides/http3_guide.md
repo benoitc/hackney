@@ -415,6 +415,9 @@ Both HTTP/2 and HTTP/3 use lowercase header names:
  {<<"server">>, <<"cloudflare">>}]
 ```
 
+A `Host` header you set is sent as `:authority`, as over HTTP/2: see
+"Host Header" in the [HTTP/2 guide](http2_guide.md).
+
 ## Error Handling
 
 A request the server turns away before processing it is sent again, once: a
