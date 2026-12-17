@@ -39,9 +39,62 @@ hackney:ws_close(Conn).
 | `headers` | `[]` | Extra headers for upgrade |
 | `protocols` | `[]` | Sec-WebSocket-Protocol values |
 | `active` | `false` | Active mode: false, true, once |
-| `ssl_options` | `[]` | SSL options for wss:// |
+| `ssl_options` | `[]` | TLS options for wss://, see [TLS](#tls) |
+| `connect_options` | `[]` | Socket options for the TCP connection |
+| `proxy` | from the environment | Proxy to tunnel through, see [Proxies](#proxies) |
 | `max_frame_size` | 16 MiB | Maximum frame payload (bytes) |
 | `max_message_size` | 64 MiB | Maximum message size across fragments (bytes) |
+
+### TLS
+
+A wss:// connection verifies the server certificate and host name against
+hackney's CA bundle, and sends the host as SNI. The `ssl_options` you pass
+are merged over these defaults, the same way as for HTTP requests (see the
+SSL/TLS section of the [HTTP guide](http_guide.md#ssl-tls)).
+
+Trust your own CA:
+
+```erlang
+{ok, Conn} = hackney:ws_connect(<<"wss://internal.example/socket">>, [
+    {ssl_options, [{cacertfile, "/path/to/ca.crt"}]}
+]).
+```
+
+Limit the TLS versions, for a server that only completes TLS 1.2:
+
+```erlang
+{ok, Conn} = hackney:ws_connect(<<"wss://example.com/socket">>, [
+    {ssl_options, [{versions, ['tlsv1.2']}]}
+]).
+```
+
+Skip verification, for a test server only:
+
+```erlang
+{ok, Conn} = hackney:ws_connect(<<"wss://localhost:8443/socket">>, [
+    {ssl_options, [{verify, verify_none}]}
+]).
+```
+
+Before 4.14.2, a wss:// connection without a proxy ignored `ssl_options`.
+
+### Proxies
+
+A WebSocket always goes through a proxy as a tunnel: an HTTP proxy gets a
+`CONNECT` request, a SOCKS5 proxy a SOCKS5 connect. For wss:// the TLS
+handshake runs inside the tunnel, with your `ssl_options`. Without a
+`proxy` option, hackney reads `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
+as for HTTP requests (see [Proxies](http_guide.md#proxies)).
+
+```erlang
+{ok, Conn} = hackney:ws_connect(<<"wss://example.com/socket">>, [
+    {proxy, <<"http://proxy:8080">>}
+]).
+
+{ok, Conn2} = hackney:ws_connect(<<"wss://example.com/socket">>, [
+    {proxy, {socks5, "proxy", 1080}}
+]).
+```
 
 ## Sending Messages
 
