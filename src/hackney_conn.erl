@@ -886,7 +886,7 @@ init([DefaultOwner, Opts]) ->
     Transport = maps:get(transport, Opts, hackney_tcp),
 
     %% Compute netloc for Host header
-    Netloc = compute_netloc(Host, Port, Transport),
+    Netloc = hackney_url:authority(Host, Port, Transport),
 
     %% Check if a pre-established socket is provided (e.g., from proxy)
     Socket = maps:get(socket, Opts, undefined),
@@ -2749,17 +2749,6 @@ write_request(Method, Path, FinalHeaders, Body, Data) ->
             {error, Reason}
     end.
 
-%% @private Compute netloc for Host header
-compute_netloc(Host, Port, Transport) ->
-    HostBin = hackney_bstr:to_binary(Host),
-    case {Transport, Port} of
-        {hackney_tcp, 80} -> HostBin;
-        {hackney_ssl, 443} -> HostBin;
-        _ ->
-            PortBin = integer_to_binary(Port),
-            <<HostBin/binary, ":", PortBin/binary>>
-    end.
-
 %% @private Build request headers
 build_headers(Method, Headers0, Body, Netloc) ->
     %% Start with user headers
@@ -4350,7 +4339,7 @@ handle_h2_read_body(From, #conn_data{h2_streams = Streams} = Data) ->
 %% identical pseudo-headers.
 build_h2_request_headers(Method, Path, Headers, Data) ->
     #conn_data{transport = Transport, host = Host, port = Port} = Data,
-    case request_authority(Headers, build_authority(Host, Port, Transport)) of
+    case request_authority(Headers, hackney_url:authority(Host, Port, Transport)) of
         {ok, Authority} ->
             {MethodBin, PathBin, H2Headers} =
                 build_h2_request_headers(Method, Path, Headers, Authority, Transport),
@@ -4388,15 +4377,6 @@ request_authority(Headers, Default) ->
         none -> {ok, Default};
         {ok, _} = Ok -> Ok;
         {error, _} = Error -> Error
-    end.
-
-%% @private Build authority (host:port) for HTTP/2 :authority pseudo-header
-build_authority(Host, Port, Transport) ->
-    HostBin = to_binary(Host),
-    case {Transport, Port} of
-        {hackney_ssl, 443} -> HostBin;
-        {hackney_tcp, 80} -> HostBin;
-        _ -> <<HostBin/binary, ":", (integer_to_binary(Port))/binary>>
     end.
 
 %% @private Convert value to binary
@@ -5015,8 +4995,8 @@ h2_abort_replies(Err, Streams) ->
 %%====================================================================
 
 %% @private The :authority of an HTTP/3 request (see request_authority/2).
-h3_request_authority(Headers, #conn_data{host = Host}) ->
-    request_authority(Headers, to_binary(Host)).
+h3_request_authority(Headers, #conn_data{host = Host, port = Port, transport = Transport}) ->
+    request_authority(Headers, hackney_url:authority(Host, Port, Transport)).
 
 %% @private Send an HTTP/3 request
 %% Opens a stream, sends headers and optionally body

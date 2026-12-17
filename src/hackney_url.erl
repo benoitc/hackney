@@ -26,6 +26,7 @@
 
 -export([idnconvert_hostname/1]).
 -export([is_ip_literal/1]).
+-export([authority/3]).
 -export([same_origin/2]).
 -export([resolve_redirect/2]).
 
@@ -369,6 +370,27 @@ is_ip_literal(Host) when is_list(Host) ->
   end;
 is_ip_literal(_) ->
   false.
+
+%% @doc The authority (RFC 3986 section 3.2) of a connection to Host and
+%% Port over Transport: the HTTP/1.1 Host value and the HTTP/2 and HTTP/3
+%% `:authority'. An IPv6 address goes in brackets (RFC 3986 section 3.2.2).
+%% The port is left out when it is the default of the scheme, 80 for
+%% `hackney_tcp' and 443 for `hackney_ssl' (RFC 9110 section 4.2), and kept
+%% otherwise.
+-spec authority(binary() | string(), inet:port_number(), module()) -> binary().
+authority(Host, Port, Transport) ->
+  HostBin = authority_host(hackney_bstr:to_binary(Host)),
+  case {Transport, Port} of
+    {hackney_tcp, 80} -> HostBin;
+    {hackney_ssl, 443} -> HostBin;
+    _ -> <<HostBin/binary, ":", (integer_to_binary(Port))/binary>>
+  end.
+
+authority_host(Host) ->
+  case inet:parse_ipv6strict_address(binary_to_list(Host)) of
+    {ok, _} -> <<"[", Host/binary, "]">>;
+    {error, _} -> Host
+  end.
 
 unparse_url(#hackney_url{}=Url) ->
   #hackney_url{scheme = Scheme,

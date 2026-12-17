@@ -18,6 +18,11 @@ Unreleased
   not tell which one to use. It is now refused on every protocol with
   `{error, {invalid_host, duplicate}}` before anything is sent (RFC 9110
   section 5.3).
+- HTTP/3: `:authority` left out a non-default port, so a request to
+  `https://example.com:8443/` named `example.com`. The port is now kept.
+  An IPv6 address in an `:authority` or `Host` that hackney builds itself,
+  as for `send_request/2` without a `Host` header, now goes in brackets
+  (RFC 3986 section 3.2.2).
 
 4.14.2 - 2026-12-17
 -------------------

@@ -158,7 +158,7 @@ do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect, MaxRe
         _ -> <<PathBin/binary, "?", Qs/binary>>
     end,
     %% RFC 9114 4.3.1: a caller's Host header is the request's :authority.
-    case request_authority(Headers, HostBin) of
+    case request_authority(Headers, hackney_url:authority(HostBin, Port, hackney_ssl)) of
         {ok, Authority} ->
             do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect,
                                      MaxRedirect, RedirectCount, HostBin, Port,

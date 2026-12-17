@@ -63,6 +63,22 @@ duplicate_host_authority_test() ->
                                                  {<<"host">>, ?VHOST}])).
 
 %%====================================================================
+%% hackney_url:authority/3, the authority without a Host header
+%%====================================================================
+
+authority_test_() ->
+    [?_assertEqual(<<"example.com">>, hackney_url:authority("example.com", 443, hackney_ssl)),
+     ?_assertEqual(<<"example.com">>, hackney_url:authority(<<"example.com">>, 80, hackney_tcp)),
+     ?_assertEqual(<<"example.com:8443">>, hackney_url:authority("example.com", 8443, hackney_ssl)),
+     ?_assertEqual(<<"example.com:443">>, hackney_url:authority("example.com", 443, hackney_tcp)),
+     ?_assertEqual(<<"example.com:80">>, hackney_url:authority("example.com", 80, hackney_ssl)),
+     ?_assertEqual(<<"127.0.0.1:8080">>, hackney_url:authority("127.0.0.1", 8080, hackney_tcp)),
+     ?_assertEqual(<<"[::1]">>, hackney_url:authority("::1", 443, hackney_ssl)),
+     ?_assertEqual(<<"[::1]:8443">>, hackney_url:authority(<<"::1">>, 8443, hackney_ssl)),
+     ?_assertEqual(<<"[2001:db8::1]:8080">>,
+                   hackney_url:authority("2001:db8::1", 8080, hackney_tcp))].
+
+%%====================================================================
 %% HTTP/1.1
 %%====================================================================
 
@@ -413,10 +429,18 @@ http3_test_() ->
                  [{"a Host override becomes :authority", fun h3_override/2},
                   {"a Host override on a streamed body becomes :authority",
                    fun h3_override_streaming/2},
+                  {"without an override :authority is the URL authority",
+                   fun h3_default_authority/2},
                   {"hackney_h3:request/5 sends a Host override as :authority",
                    fun h3_direct_override/2},
+                  {"hackney_h3:request/5 without Host sends host:port",
+                   fun h3_direct_default/2},
                   {"an invalid Host is refused", fun h3_invalid_host/2},
-                  {"two Host headers are refused", fun h3_duplicate_host/2}]]
+                  {"two Host headers are refused", fun h3_duplicate_host/2},
+                  {"a redirect to another origin does not carry the override",
+                   fun h3_redirect/2},
+                  {"hackney_h3 redirect to another origin drops the override",
+                   fun h3_direct_redirect/2}]]
      end}.
 
 h3_override(S1, _S2) ->
@@ -435,11 +459,19 @@ h3_override_streaming(S1, _S2) ->
     {ok, Body} = hackney:body(Conn),
     assert_authority(?VHOST, parse_headers(Body)).
 
+h3_default_authority(S1, _S2) ->
+    assert_authority(h3_netloc(S1), h3_get(S1, <<"/headers">>, [])).
+
 h3_direct_override(S1, _S2) ->
     {ok, 200, _, Body} = hackney_h3:request(get, hackney_h3_test_server:url(S1, <<"/headers">>),
                                             [{<<"Host">>, ?VHOST}], <<>>,
                                             hackney_h3_test_server:h3_opts()),
     assert_authority(?VHOST, parse_headers(Body)).
+
+h3_direct_default(S1, _S2) ->
+    {ok, 200, _, Body} = hackney_h3:request(get, hackney_h3_test_server:url(S1, <<"/headers">>),
+                                            [], <<>>, hackney_h3_test_server:h3_opts()),
+    assert_authority(h3_netloc(S1), parse_headers(Body)).
 
 h3_invalid_host(S1, _S2) ->
     Bad = <<"vhost.example/x">>,
@@ -461,11 +493,33 @@ h3_duplicate_host(S1, _S2) ->
                  hackney_h3:request(get, URL, Headers, <<>>,
                                     hackney_h3_test_server:h3_opts())).
 
+h3_redirect(S1, S2) ->
+    Goto = goto_path(hackney_h3_test_server:url(S2, <<"/headers">>)),
+    URL = hackney_h3_test_server:url(S1, Goto),
+    {ok, 200, _, Body} = hackney:request(get, URL, [{<<"Host">>, ?VHOST}], <<>>,
+                                         [{follow_redirect, true}, with_body
+                                          | hackney_h3_test_server:hackney_opts()]),
+    assert_authority(h3_netloc(S2), parse_headers(Body)).
+
+h3_direct_redirect(S1, S2) ->
+    Goto = goto_path(hackney_h3_test_server:url(S2, <<"/headers">>)),
+    URL = hackney_h3_test_server:url(S1, Goto),
+    {ok, 200, _, Body} = hackney_h3:request(get, URL, [{<<"Host">>, ?VHOST}], <<>>,
+                                            maps:put(follow_redirect, true,
+                                                     hackney_h3_test_server:h3_opts())),
+    assert_authority(h3_netloc(S2), parse_headers(Body)).
+
 h3_get(Server, Path, Headers) ->
     URL = hackney_h3_test_server:url(Server, Path),
     {ok, 200, _, Body} = hackney:request(get, URL, Headers, <<>>,
                                          [with_body | hackney_h3_test_server:hackney_opts()]),
     parse_headers(Body).
+
+h3_netloc(Server) ->
+    iolist_to_binary(["127.0.0.1:", integer_to_list(hackney_h3_test_server:port(Server))]).
+
+goto_path(Target) ->
+    <<"/goto?", (uri_string:quote(Target))/binary>>.
 
 parse_headers(Body) ->
     [list_to_tuple(binary:split(Line, <<": ">>))
