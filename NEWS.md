@@ -23,6 +23,12 @@ Unreleased
   An IPv6 address in an `:authority` or `Host` that hackney builds itself,
   as for `send_request/2` without a `Host` header, now goes in brackets
   (RFC 3986 section 3.2.2).
+- HTTP/3: `hackney_h3:request/5` and the low-level `hackney_h3` send
+  functions failed with `{error, {invalid_field, Name, _}}` when a header
+  name had an uppercase letter, or when you set a header such as
+  `Connection` or `Transfer-Encoding`. Names are now sent in lowercase and
+  those headers dropped, as `hackney:request` already did (RFC 9114
+  section 4.2).
 
 4.14.2 - 2026-12-17
 -------------------

@@ -25,7 +25,8 @@
   to_binary/1,
   parse_content_type/1,
   parse_media_type/2,
-  host_authority/1
+  host_authority/1,
+  multiplexed_fields/1
 ]).
 
 -define(kl(Key), hackney_bstr:to_lower(Key)).
@@ -337,3 +338,31 @@ is_authority_char(C) when C >= $A, C =< $Z -> true;
 is_authority_char(C) when C >= $0, C =< $9 -> true;
 is_authority_char(C) ->
   lists:member(C, "-._~%!$&'()*+,;=:[]").
+
+
+%% @doc The field lines of an HTTP/2 or HTTP/3 request header block, from
+%% caller headers. Names are lowercased (RFC 9113 section 8.2.1, RFC 9114
+%% section 4.2). Host goes in `:authority' and is dropped, with the
+%% connection-specific fields both specs forbid (RFC 9113 section 8.2.2,
+%% RFC 9114 section 4.2). They are legal in HTTP/1.1, and a caller cannot
+%% know which protocol ALPN picks, so they are dropped rather than failing
+%% the request. TE is kept: it is allowed with the single value "trailers",
+%% and the h2 and quic layers check that.
+-spec multiplexed_fields(headers_list()) -> [{binary(), binary()}].
+multiplexed_fields(Headers) ->
+  lists:filtermap(
+    fun({K, V}) ->
+      Name = ?kl(hackney_bstr:to_binary(K)),
+      case is_connection_specific(Name) of
+        true -> false;
+        false -> {true, {Name, hackney_bstr:to_binary(V)}}
+      end
+    end, Headers).
+
+is_connection_specific(<<"host">>) -> true;
+is_connection_specific(<<"connection">>) -> true;
+is_connection_specific(<<"keep-alive">>) -> true;
+is_connection_specific(<<"proxy-connection">>) -> true;
+is_connection_specific(<<"transfer-encoding">>) -> true;
+is_connection_specific(<<"upgrade">>) -> true;
+is_connection_specific(_) -> false.

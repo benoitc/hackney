@@ -653,20 +653,11 @@ method_to_binary(Method) when is_binary(Method) ->
     Method.
 
 %% @private Normalize headers to binary key-value pairs.
-%% Host never goes out: its value is the :authority (RFC 9114 4.3.1).
+%% Lowercase names, without Host (its value is the :authority) and the
+%% connection-specific fields RFC 9114 4.2 forbids.
 -spec normalize_headers(headers()) -> headers().
 normalize_headers(Headers) ->
-    [{ensure_binary(K), ensure_binary(V)} || {K, V} <- Headers,
-                                             not is_host(ensure_binary(K))].
-
-is_host(Name) ->
-    hackney_bstr:to_lower(Name) =:= <<"host">>.
-
-%% @private Ensure value is binary.
--spec ensure_binary(term()) -> binary().
-ensure_binary(B) when is_binary(B) -> B;
-ensure_binary(L) when is_list(L) -> list_to_binary(L);
-ensure_binary(A) when is_atom(A) -> atom_to_binary(A).
+    hackney_headers:multiplexed_fields(Headers).
 
 %% @private Extract status from HTTP/3 response headers (returns integer or 0).
 -spec get_status(headers()) -> integer().
