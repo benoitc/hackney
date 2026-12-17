@@ -1,5 +1,19 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/2 and HTTP/3: a `Host` header you set was dropped and the request
+  went out with the URL host as `:authority`. Pinning an IP address while
+  naming the real host, or reaching a virtual host, worked over HTTP/1.1
+  but strict servers answered HTTP/2 and HTTP/3 requests with 400. Your
+  `Host` is now the request's `:authority`, and no `host` field is sent
+  next to it (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1). A `Host`
+  that is not a valid authority, such as one with userinfo, a path or
+  whitespace, is refused with `{error, {invalid_host, Value}}`.
+
 4.14.2 - 2026-12-17
 -------------------
 

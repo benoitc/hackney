@@ -105,6 +105,30 @@ find_header(Name, Headers) ->
     end.
 ```
 
+### Host Header
+
+HTTP/2 carries the request's host in the `:authority` pseudo-header, not in
+a `Host` field. When you set a `Host` header, hackney sends its value as
+`:authority` and does not send the `Host` field itself, so the request names
+the same host on every protocol. Without one, `:authority` is the URL's host
+and port.
+
+Use it to connect to an address you resolved yourself (for example to guard
+against DNS rebinding) while naming the real host. Set the TLS server name
+too, so the certificate is checked against that host:
+
+```erlang
+{ok, 200, _, Body} =
+    hackney:request(get, <<"https://140.82.121.6/orgs/barrel-db/repos">>,
+                    [{<<"host">>, <<"api.github.com">>}], <<>>,
+                    [with_body,
+                     {ssl_options, [{server_name_indication, "api.github.com"}]}]).
+```
+
+A `Host` value that is not a host and optional port (userinfo, a path,
+whitespace or control characters) is refused with
+`{error, {invalid_host, Value}}` before anything is sent.
+
 ### Response Format
 
 Response format is now **consistent** across all protocols (HTTP/1.1, HTTP/2, and HTTP/3):

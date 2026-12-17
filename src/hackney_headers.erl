@@ -24,7 +24,8 @@
   to_iolist/1,
   to_binary/1,
   parse_content_type/1,
-  parse_media_type/2
+  parse_media_type/2,
+  host_authority/1
 ]).
 
 -define(kl(Key), hackney_bstr:to_lower(Key)).
@@ -268,3 +269,69 @@ parse_media_type(Data, Fun) ->
             end);
         (_Rest, _Type) -> {error, badarg}
     end).
+
+
+%% @doc The authority a request names in its Host header, for the HTTP/2
+%% and HTTP/3 `:authority' pseudo-header (RFC 9113 section 8.3.1, RFC 9114
+%% section 4.3.1). The name is matched whatever its case and type. An empty
+%% value names no authority. A value that is not an authority (RFC 3986
+%% section 3.2) is refused: userinfo, which `:authority' must not carry,
+%% whitespace, control bytes, a path, query or fragment, or non-ASCII
+%% bytes (an IDN goes in its ASCII form).
+-spec host_authority(headers_list()) ->
+  none | {ok, binary()} | {error, {invalid_host, term()}}.
+host_authority(Headers) ->
+  case [V || {K, V} <- Headers, is_host_name(K)] of
+    [] -> none;
+    [Value | _] -> authority_value(Value)
+  end.
+
+is_host_name(Name) when is_binary(Name); is_list(Name); is_atom(Name) ->
+  ?kl(hackney_bstr:to_binary(Name)) =:= <<"host">>;
+is_host_name(_) ->
+  false.
+
+authority_value(Value) when is_binary(Value); is_list(Value) ->
+  case trim_ows(iolist_to_binary(Value)) of
+    <<>> -> none;
+    Authority ->
+      case is_authority(Authority) of
+        true -> {ok, Authority};
+        false -> {error, {invalid_host, Value}}
+      end
+  end;
+authority_value(Value) ->
+  {error, {invalid_host, Value}}.
+
+%% RFC 9110 section 5.5: whitespace around a field value is not part of it.
+trim_ows(Bin) ->
+  trim_ows_trailing(trim_ows_leading(Bin)).
+
+trim_ows_leading(<<C, Rest/binary>>) when C =:= $\s; C =:= $\t ->
+  trim_ows_leading(Rest);
+trim_ows_leading(Bin) ->
+  Bin.
+
+trim_ows_trailing(<<>>) ->
+  <<>>;
+trim_ows_trailing(Bin) ->
+  case binary:last(Bin) of
+    C when C =:= $\s; C =:= $\t ->
+      trim_ows_trailing(binary:part(Bin, 0, byte_size(Bin) - 1));
+    _ ->
+      Bin
+  end.
+
+%% RFC 3986 section 3.2.2 and 3.2.3: host (reg-name, IPv4 or IP-literal)
+%% and port are made of unreserved, pct-encoded and sub-delims characters,
+%% `:' and the IP-literal brackets.
+is_authority(<<>>) ->
+  true;
+is_authority(<<C, Rest/binary>>) ->
+  is_authority_char(C) andalso is_authority(Rest).
+
+is_authority_char(C) when C >= $a, C =< $z -> true;
+is_authority_char(C) when C >= $A, C =< $Z -> true;
+is_authority_char(C) when C >= $0, C =< $9 -> true;
+is_authority_char(C) ->
+  lists:member(C, "-._~%!$&'()*+,;=:[]").

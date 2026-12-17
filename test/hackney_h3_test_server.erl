@@ -19,6 +19,8 @@
 %%%   GET /query?done        200 text/plain "query kept"
 %%%   GET /headers           200 text/plain, the request headers it received,
 %%%                          one "name: value" per line, sorted
+%%%   POST /headers          reads the body, then answers like GET /headers
+%%%   GET /goto?URL          302 to URL (percent-decoded)
 %%%   GET /reset             200 and part of a body, then resets the stream
 %%%                          when the process registered as
 %%%                          hackney_h3_test_reset sends `reset'
@@ -129,6 +131,14 @@ handle(Conn, StreamId, _Method, <<"/hold">>, _Headers) ->
     _ = quic_h3:set_stream_handler(Conn, StreamId, self()),
     hackney_h3_test_hold ! {held, self(), Conn, StreamId},
     hold(Conn, StreamId);
+handle(Conn, StreamId, <<"POST">>, <<"/headers">>, Headers) ->
+    case read_body(Conn, StreamId) of
+        reset -> ok;
+        _Body -> respond_headers(Conn, StreamId, Headers)
+    end;
+handle(Conn, StreamId, <<"GET">>, <<"/goto?", Location/binary>>, _Headers) ->
+    respond(Conn, StreamId, 302,
+            [{<<"location">>, uri_string:percent_decode(Location)}], <<>>);
 handle(Conn, StreamId, <<"POST">>, _Path, Headers) ->
     case read_body(Conn, StreamId) of
         reset ->
@@ -180,12 +190,7 @@ handle(Conn, StreamId, <<"GET">>, <<"/status/", N/binary>>, _Headers) ->
     end,
     respond(Conn, StreamId, Status, Headers, <<>>);
 handle(Conn, StreamId, <<"GET">>, <<"/headers">>, Headers) ->
-    %% Report the headers that reached the server, so a test can assert on
-    %% what hackney put on the wire.
-    Lines = [[Name, <<": ">>, Value, <<"\n">>]
-             || {Name, Value} <- lists:sort(Headers)],
-    respond(Conn, StreamId, 200, [{<<"content-type">>, <<"text/plain">>}],
-            iolist_to_binary(Lines));
+    respond_headers(Conn, StreamId, Headers);
 handle(Conn, StreamId, <<"GET">>, <<"/reset">>, _Headers) ->
     quic_h3:send_response(Conn, StreamId, 200, [{<<"content-type">>, <<"text/plain">>}]),
     quic_h3:send_data(Conn, StreamId, <<"part">>, false),
@@ -216,6 +221,14 @@ hold(Conn, StreamId) ->
 
 index() ->
     <<"<html><body>hackney h3 test server</body></html>">>.
+
+%% Report the headers that reached the server, so a test can assert on
+%% what hackney put on the wire.
+respond_headers(Conn, StreamId, Headers) ->
+    Lines = [[Name, <<": ">>, Value, <<"\n">>]
+             || {Name, Value} <- lists:sort(Headers)],
+    respond(Conn, StreamId, 200, [{<<"content-type">>, <<"text/plain">>}],
+            iolist_to_binary(Lines)).
 
 respond(Conn, StreamId, Status, Headers, Body) ->
     quic_h3:send_response(Conn, StreamId, Status,

@@ -157,12 +157,24 @@ do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect, MaxRe
         <<>> -> PathBin;
         _ -> <<PathBin/binary, "?", Qs/binary>>
     end,
+    %% RFC 9114 4.3.1: a caller's Host header is the request's :authority.
+    case request_authority(Headers, HostBin) of
+        {ok, Authority} ->
+            do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect,
+                                     MaxRedirect, RedirectCount, HostBin, Port,
+                                     Authority, FullPath);
+        {error, _} = Error ->
+            Error
+    end.
+
+do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect, MaxRedirect,
+                         RedirectCount, HostBin, Port, Authority, FullPath) ->
     Timeout = maps:get(timeout, Opts, 30000),
     MaxBodySize = maps:get(max_body_size, Opts, ?DEFAULT_MAX_BODY_SIZE),
     case h3_connect_for_request(HostBin, Port, Body, Opts) of
         {ok, Conn} ->
             try
-                case do_request(Conn, Method, HostBin, FullPath, Headers, Body, Timeout, MaxBodySize) of
+                case do_request(Conn, Method, Authority, FullPath, Headers, Body, Timeout, MaxBodySize) of
                     {ok, Status, RespHeaders, RespBody} when Status >= 301, Status =< 308 ->
                         %% Redirect response
                         handle_redirect(Status, RespHeaders, RespBody, Method, Url, Headers, Body, Opts,
@@ -175,6 +187,14 @@ do_request_with_redirect(Method, Url, Headers, Body, Opts, FollowRedirect, MaxRe
             end;
         {error, _} = Error ->
             Error
+    end.
+
+%% @private The caller's Host header, else Default.
+request_authority(Headers, Default) ->
+    case hackney_headers:host_authority(Headers) of
+        none -> {ok, Default};
+        {ok, _} = Ok -> Ok;
+        {error, _} = Error -> Error
     end.
 
 %% @private Handle redirect response
@@ -633,9 +653,14 @@ method_to_binary(Method) when is_binary(Method) ->
     Method.
 
 %% @private Normalize headers to binary key-value pairs.
+%% Host never goes out: its value is the :authority (RFC 9114 4.3.1).
 -spec normalize_headers(headers()) -> headers().
 normalize_headers(Headers) ->
-    [{ensure_binary(K), ensure_binary(V)} || {K, V} <- Headers].
+    [{ensure_binary(K), ensure_binary(V)} || {K, V} <- Headers,
+                                             not is_host(ensure_binary(K))].
+
+is_host(Name) ->
+    hackney_bstr:to_lower(Name) =:= <<"host">>.
 
 %% @private Ensure value is binary.
 -spec ensure_binary(term()) -> binary().
