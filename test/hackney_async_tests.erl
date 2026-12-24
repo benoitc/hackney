@@ -80,9 +80,11 @@ test_connection_terminates_when_stream_to_dies() ->
     end),
 
     %% Make async request with stream_to = Receiver
-    %% Use a large chunked response to ensure we have time to kill the receiver
+    %% {async, once} keeps the response unread until stream_next/1, so the
+    %% request is still in progress when the receiver dies. With {async, true}
+    %% the body can be done, and the connection back in its pool, by then.
     {ok, Ref} = hackney:request(get, url(<<"/chunked/1000000">>), [], <<>>,
-                                [{async, true}, {stream_to, Receiver}]),
+                                [{async, once}, {stream_to, Receiver}]),
     ?assert(is_pid(Ref)),
 
     %% Give time for ownership transfer to complete
