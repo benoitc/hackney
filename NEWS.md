@@ -12,6 +12,12 @@ Unreleased
   burst of async requests could fail with `{error, checkout_timeout}`.
   The connection now goes back to the pool when the body is done, as
   after a sync request.
+- `hackney:close/1` on a pooled HTTP/1.1 connection that already went back to
+  its pool could close it while it served another caller, whose request then
+  failed with `{error, closed}`. This could happen after an async response, a
+  streamed upload, or a second close of a connection from
+  `hackney:connect/4`. Such a late close now does nothing. You do not need to
+  call `hackney:close/1` after `done`.
 
 4.15.0 - 2026-12-18
 -------------------

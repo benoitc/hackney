@@ -314,6 +314,8 @@ receive {hackney_response, Ref, Msg} -> ok end,
 hackney:stream_next(Ref).  %% Request next message
 ```
 
+After `done`, a pooled HTTP/1.1 connection goes back to its pool on its own: you do not need to close it. To cancel before `done`, call `hackney:close(Ref)`.
+
 ### Stream to Another Process
 
 Use `stream_to` to send async messages to a different process:
