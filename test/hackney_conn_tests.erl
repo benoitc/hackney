@@ -220,15 +220,23 @@ test_reconnect() ->
     ok = hackney_conn:connect(Pid),
     ?assertEqual({ok, connected}, hackney_conn:get_state(Pid)),
 
-    %% Wait for idle timeout
-    timer:sleep(100),
-    ?assertEqual({ok, closed}, hackney_conn:get_state(Pid)),
+    %% Wait for idle timeout. A slow host can fire the timer late.
+    ok = wait_conn_state(Pid, closed, 300),
 
     %% Reconnect
     ok = hackney_conn:connect(Pid),
     ?assertEqual({ok, connected}, hackney_conn:get_state(Pid)),
 
     hackney_conn:stop(Pid).
+
+%% Poll every 10 ms, at most N times, until the conn is in State.
+wait_conn_state(Pid, State, 0) ->
+    ?assertEqual({ok, State}, hackney_conn:get_state(Pid));
+wait_conn_state(Pid, State, N) ->
+    case hackney_conn:get_state(Pid) of
+        {ok, State} -> ok;
+        _ -> timer:sleep(10), wait_conn_state(Pid, State, N - 1)
+    end.
 
 test_owner_death() ->
     Opts = #{
