@@ -519,16 +519,21 @@ shutdown_ws(WsPid) ->
   try exit(WsPid, shutdown) catch _:_ -> ok end.
 
 %% @doc Close a connection.
+%% Does nothing when the connection already went back to its pool after your
+%% response: it may be serving another caller.
 -spec close(conn()) -> ok.
 close(ConnPid) when is_pid(ConnPid) ->
   %% A pooled connection held by a connect/* caller goes back to its pool,
   %% and a shared HTTP/2 one only drops this caller's streams; any other one
   %% is stopped. A conn blocked reading a response that never comes is told
   %% to give up the read first, so the close does not wait for it (#996).
-  ok = hackney_conn:abort_read(ConnPid),
-  case hackney_conn:release_held(ConnPid) of
-    ok -> ok;
-    {error, _} -> hackney_conn:stop(ConnPid)
+  case hackney_conn:abort_read(ConnPid) of
+    {error, released} -> ok;
+    ok ->
+      case hackney_conn:release_held(ConnPid) of
+        ok -> ok;
+        {error, _} -> hackney_conn:stop(ConnPid)
+      end
   end.
 
 %% @doc Start a connection with a pre-established socket.

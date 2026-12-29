@@ -166,6 +166,11 @@
           element(1, E) =:= request_streaming orelse element(1, E) =:= send_headers orelse
           element(1, E) =:= open_h2_stream))).
 
+%% How many past users of a pooled conn are remembered.
+-define(MAX_PAST_USERS, 32).
+%% How long a close waits for the conn to answer before it stops it.
+-define(CLOSE_NOTICE_TIMEOUT, 5000).
+
 %% State data record
 -record(conn_data, {
     %% Connection owner
@@ -324,7 +329,13 @@
     h3_session_ticket :: term() | undefined,
     %% A pooled HTTP/1.1 conn goes back to the pool once its response is
     %% read. false while a hackney:connect/* caller holds it (hold/1).
-    auto_release = true :: boolean()
+    auto_release = true :: boolean(),
+    %% Processes that were given this conn's pid for the request in progress.
+    users = [] :: [pid()],
+    %% Processes that had the pid and whose use of a pooled conn is over,
+    %% latest first, at most ?MAX_PAST_USERS. A close from one of them is
+    %% ignored: the conn is idle or serves another caller.
+    past_users = [] :: [pid()]
 }).
 
 %%====================================================================
@@ -752,11 +763,20 @@ hold(Pid) ->
 %% @doc Tell the connection that its caller is closing it, so a read in
 %% progress (a server that never answers) ends at once instead of holding
 %% the close for the whole recv_timeout. An HTTP/1.1 connection in the
-%% middle of a response stops; any other one ignores the notice.
--spec abort_read(pid()) -> ok.
+%% middle of a response stops; any other one carries on and answers `ok'.
+%% Returns `{error, released}' when the caller already gave the connection
+%% back to its pool: it must then leave it alone.
+-spec abort_read(pid()) -> ok | {error, released}.
 abort_read(Pid) ->
-    Pid ! {?MODULE, abort_read},
-    ok.
+    MRef = erlang:monitor(process, Pid, [{alias, reply_demonitor}]),
+    Pid ! {?MODULE, abort_read, self(), MRef},
+    receive
+        {MRef, Answer} -> Answer;
+        {'DOWN', MRef, process, _, _} -> ok
+    after ?CLOSE_NOTICE_TIMEOUT ->
+        erlang:demonitor(MRef, [flush]),
+        receive {MRef, Answer} -> Answer after 0 -> ok end
+    end.
 
 %% @doc Give up the caller's hold on a pooled connection. A held HTTP/1.1
 %% connection goes back to its pool. On a shared HTTP/2 connection only the
@@ -1129,9 +1149,11 @@ connected({call, {Caller, _} = From}, release_held,
               end, Data, Mine),
     h2_stream_result(Data1, [{reply, From, ok}]);
 
-connected({call, From}, release_held, #conn_data{pool_pid = PoolPid, auto_release = false} = Data)
+connected({call, {Caller, _} = From}, release_held,
+          #conn_data{pool_pid = PoolPid, auto_release = false, owner = Owner} = Data)
   when is_pid(PoolPid) ->
-    connected({call, From}, release_to_pool, Data#conn_data{auto_release = true});
+    connected({call, From}, release_to_pool,
+              Data#conn_data{auto_release = true, users = [Caller, Owner]});
 
 connected({call, From}, release_to_pool, #conn_data{pool_pid = PoolPid, owner_mon = OldMon,
                                                     transport = Transport, socket = Socket} = Data) ->
@@ -1143,7 +1165,7 @@ connected({call, From}, release_to_pool, #conn_data{pool_pid = PoolPid, owner_mo
         _ ->
             demonitor(OldMon, [flush]),
             NewMon = monitor(process, PoolPid),
-            Data#conn_data{owner = PoolPid, owner_mon = NewMon}
+            end_use(Data#conn_data{owner = PoolPid, owner_mon = NewMon})
     end,
     %% Enable active mode for close detection now that connection is idle in pool
     %% This fixes issue #544: detect server-initiated closes while idle
@@ -1166,7 +1188,7 @@ connected({call, From}, {set_owner, NewOwner}, #conn_data{owner_mon = OldMon} = 
     %% Update owner - demonitor old, monitor new
     demonitor(OldMon, [flush]),
     NewMon = monitor(process, NewOwner),
-    {keep_state, Data#conn_data{owner = NewOwner, owner_mon = NewMon},
+    {keep_state, start_use([NewOwner], Data#conn_data{owner = NewOwner, owner_mon = NewMon}),
      [{reply, From, ok}]};
 
 connected(cast, {set_owner, NewOwner}, #conn_data{owner_mon = OldMon, pool_pid = PoolPid,
@@ -1411,8 +1433,9 @@ connected({call, From}, {request_streaming, Method, Path, Headers, Body}, _Data)
     {keep_state_and_data,
      [{next_event, {call, From}, {request, Method, Path, Headers, Body, []}}]};
 
-connected({call, From}, {request, Method, Path, Headers, Body, ReqOpts}, Data) ->
+connected({call, {Caller, _} = From}, {request, Method, Path, Headers, Body, ReqOpts}, Data0) ->
     %% HTTP/1.1 request
+    Data = start_use([Caller], Data0),
     InformFun = proplists:get_value(inform_fun, ReqOpts, undefined),
     AutoDecompress = proplists:get_value(auto_decompress, ReqOpts, false),
     %% Allow recv_timeout to be overridden per-request (fix for issue #832)
@@ -1506,9 +1529,10 @@ connected({call, From}, {open_h2_stream, Method, Path, Headers, HandlerPid, Opts
     end,
     {keep_state_and_data, [{reply, From, Reply}]};
 
-connected({call, From}, {send_headers, Method, Path, Headers, ReqOpts}, Data) ->
+connected({call, {Caller, _} = From}, {send_headers, Method, Path, Headers, ReqOpts}, Data) ->
     %% Send only headers for streaming body mode (HTTP/1.1)
-    NewData = Data#conn_data{
+    NewData = (start_use([Caller], Data))#conn_data{
+        users = [Caller],
         request_from = From,
         method = Method,
         path = Path,
@@ -2333,10 +2357,21 @@ handle_common(cast, stop, _State, Data) ->
 %% stream_next still to come from another process) it lands here, and an
 %% HTTP/1.1 conn in the middle of a response stops now rather than waiting
 %% in its next read. A held conn in `connected' ignores it and goes back to
-%% its pool.
-handle_common(info, {?MODULE, abort_read}, State, #conn_data{protocol = http1} = Data)
-  when State =:= receiving; State =:= streaming; State =:= streaming_once ->
-    {stop, normal, Data};
+%% its pool. A caller that already gave the conn back is told so.
+handle_common(info, {?MODULE, abort_read, Caller, Tag}, State,
+              #conn_data{protocol = Protocol} = Data) ->
+    case is_past_user(Caller, Data) of
+        true ->
+            Tag ! {Tag, {error, released}},
+            keep_state_and_data;
+        false when Protocol =:= http1,
+                   (State =:= receiving orelse State =:= streaming
+                    orelse State =:= streaming_once) ->
+            {stop, normal, Data};
+        false ->
+            Tag ! {Tag, ok},
+            keep_state_and_data
+    end;
 
 %% A request waiting for a stream gave up: its caller exited, or its wait
 %% ran out.
@@ -3408,41 +3443,57 @@ recv_data(#conn_data{socket = Socket} = Data) ->
 %% clause stops the conn once the error unwinds the current callback. On the
 %% notice the caller is closing the conn, so the conn stops right there, as
 %% the stop that close/1 sends next would (#996): terminate/3 runs, the exit
-%% is normal and no response message is sent. Each read honours
+%% is normal and no response message is sent. A notice from a past user of
+%% the conn does not end the read, nor extend it. Each read honours
 %% recv_timeout, and the socket is passive again when the read returns.
 owner_recv(#conn_data{transport = Transport, socket = Socket,
-                      recv_timeout = Timeout, owner_mon = OwnerMon}) ->
-    {OK, Closed, Error} = Transport:messages(Socket),
+                      recv_timeout = Timeout} = Data) ->
     case Transport:setopts(Socket, [{active, once}]) of
-        ok ->
-            receive
-                {OK, Socket, Bin} ->
-                    {ok, Bin};
-                {Closed, Socket} ->
-                    {error, closed};
-                {Error, Socket, Reason} ->
-                    {error, Reason};
-                {?MODULE, abort_read} ->
-                    exit(normal);
-                {'DOWN', OwnerMon, process, _, _} = Down when is_reference(OwnerMon) ->
-                    _ = Transport:setopts(Socket, [{active, false}]),
-                    self() ! Down,
-                    {error, owner_down}
-            after Timeout ->
-                _ = Transport:setopts(Socket, [{active, false}]),
-                %% Data, or a close, that arrived before the socket went
-                %% back to passive.
-                receive
-                    {OK, Socket, Bin} -> {ok, Bin};
-                    {Closed, Socket} -> {error, closed};
-                    {Error, Socket, Reason} -> {error, Reason}
-                after 0 ->
-                    {error, timeout}
-                end
-            end;
+        ok -> owner_recv_wait(recv_deadline(Timeout), Data);
         {error, _} ->
             %% The socket is gone: what a passive recv would have said.
             {error, closed}
+    end.
+
+recv_deadline(infinity) -> infinity;
+recv_deadline(Timeout) -> erlang:monotonic_time(millisecond) + Timeout.
+
+recv_time_left(infinity) -> infinity;
+recv_time_left(Deadline) -> max(0, Deadline - erlang:monotonic_time(millisecond)).
+
+owner_recv_wait(Deadline, #conn_data{transport = Transport, socket = Socket,
+                                     owner_mon = OwnerMon} = Data) ->
+    {OK, Closed, Error} = Transport:messages(Socket),
+    receive
+        {OK, Socket, Bin} ->
+            {ok, Bin};
+        {Closed, Socket} ->
+            {error, closed};
+        {Error, Socket, Reason} ->
+            {error, Reason};
+        {?MODULE, abort_read, Caller, Tag} ->
+            case is_past_user(Caller, Data) of
+                true ->
+                    Tag ! {Tag, {error, released}},
+                    owner_recv_wait(Deadline, Data);
+                false ->
+                    exit(normal)
+            end;
+        {'DOWN', OwnerMon, process, _, _} = Down when is_reference(OwnerMon) ->
+            _ = Transport:setopts(Socket, [{active, false}]),
+            self() ! Down,
+            {error, owner_down}
+    after recv_time_left(Deadline) ->
+        _ = Transport:setopts(Socket, [{active, false}]),
+        %% Data, or a close, that arrived before the socket went
+        %% back to passive.
+        receive
+            {OK, Socket, Bin} -> {ok, Bin};
+            {Closed, Socket} -> {error, closed};
+            {Error, Socket, Reason} -> {error, Reason}
+        after 0 ->
+            {error, timeout}
+        end
     end.
 
 %% @private Determine if we should enable active mode when entering connected state
@@ -3488,10 +3539,25 @@ auto_release_to_pool(#conn_data{pool_pid = PoolPid, owner_mon = OldMon} = Data) 
     %% Transfer ownership to pool
     demonitor(OldMon, [flush]),
     NewMon = monitor(process, PoolPid),
-    Data2 = Data#conn_data{owner = PoolPid, owner_mon = NewMon},
+    Data2 = end_use(Data#conn_data{owner = PoolPid, owner_mon = NewMon}),
     %% Notify pool asynchronously (avoid blocking the state machine)
     notify_pool_available(Data2),
     Data2.
+
+%% @private Pids are using the conn (again): a close from them counts.
+start_use(Pids, #conn_data{past_users = Past} = Data) ->
+    Data#conn_data{users = [], past_users = Past -- Pids}.
+
+%% @private The conn goes back to its pool: a later close from the processes
+%% that had its pid must not reach the next caller. The plain sync request
+%% never gives the pid out, so it leaves `users' empty.
+end_use(#conn_data{users = Users, past_users = Past} = Data) ->
+    New = lists:usort([Pid || Pid <- Users, is_pid(Pid)]),
+    Data#conn_data{users = [],
+                   past_users = lists:sublist(New ++ (Past -- New), ?MAX_PAST_USERS)}.
+
+is_past_user(Pid, #conn_data{past_users = Past}) ->
+    lists:member(Pid, Past).
 
 %% @private Check if socket is healthy (not closed by peer)
 %% Note: With active mode enabled on connected sockets, we rely on tcp_closed/ssl_closed
@@ -3643,7 +3709,8 @@ do_request_async(From, Method, Path, Headers, Body, AsyncMode, StreamTo, FollowR
             NewMon = monitor(process, StreamTo),
             Data#conn_data{owner = StreamTo, owner_mon = NewMon}
     end,
-    NewData = Data2#conn_data{
+    NewData = (start_use([CallerPid, StreamTo], Data2))#conn_data{
+        users = [CallerPid, StreamTo],
         request_from = From,
         method = Method,
         path = Path,
