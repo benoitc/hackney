@@ -40,7 +40,9 @@ pool_integration_test_() ->
       {"multiple requests reuse connections", fun test_connection_reuse_integration/0},
       {"concurrent requests respect pool limits", fun test_concurrent_requests/0},
       {"connection released on error response", fun test_error_response_release/0},
-      {"pool stats accurate during requests", fun test_pool_stats_accuracy/0}
+      {"pool stats accurate during requests", fun test_pool_stats_accuracy/0},
+      {"connection released after async response", fun test_async_release/0},
+      {"connection released after {async, once} response", fun test_async_once_release/0}
      ]}.
 
 %% Test that connection is released after with_body request
@@ -181,3 +183,37 @@ test_pool_stats_accuracy() ->
     Stats2 = hackney_pool:get_stats(?POOL),
     InUse2 = proplists:get_value(in_use_count, Stats2),
     ?assertEqual(InUse0, InUse2).
+
+%% Test that an async response with a body gives its connection back to the
+%% pool once `done' is sent (#1087). The next request reuses it.
+test_async_release() ->
+    async_release(true).
+
+test_async_once_release() ->
+    async_release(once).
+
+async_release(Mode) ->
+    Opts = [{async, Mode}, {pool, ?POOL}],
+    {ok, Ref1} = hackney:request(get, url(<<"/get">>), [], <<>>, Opts),
+    ok = wait_async_done(Ref1, Mode),
+    timer:sleep(50),
+
+    Stats = hackney_pool:get_stats(?POOL),
+    ?assertEqual(0, proplists:get_value(in_use_count, Stats)),
+
+    {ok, Ref2} = hackney:request(get, url(<<"/get">>), [], <<>>, Opts),
+    ok = wait_async_done(Ref2, Mode),
+    ?assertEqual(Ref1, Ref2).
+
+wait_async_done(Ref, Mode) ->
+    _ = case Mode of
+        once -> hackney:stream_next(Ref);
+        true -> ok
+    end,
+    receive
+        {hackney_response, Ref, done} -> ok;
+        {hackney_response, Ref, {error, _} = Error} -> Error;
+        {hackney_response, Ref, _} -> wait_async_done(Ref, Mode)
+    after 5000 ->
+        {error, timeout}
+    end.

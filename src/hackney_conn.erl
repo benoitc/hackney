@@ -1053,7 +1053,8 @@ connected(enter, OldState, #conn_data{transport = Transport, socket = Socket,
     end,
     Data1 = Data#conn_data{reused = reused_after(OldState, Data#conn_data.reused)},
     %% Auto-release to pool when body reading is complete
-    %% This happens when transitioning from receiving state (body fully read)
+    %% This happens when transitioning from receiving or an async streaming
+    %% state (body fully read)
     Data2 = case {PoolPid, should_auto_release(OldState)} of
         {undefined, _} ->
             Data1;
@@ -3466,9 +3467,12 @@ reused_after(closed, _Was) -> false;
 reused_after(_OldState, Was) -> Was.
 
 %% @private Determine if we should auto-release to pool when entering connected state
-%% We release when body reading is complete (coming from receiving state)
-%% but NOT from streaming states (user is still actively streaming)
+%% We release when body reading is complete: coming from receiving (sync), or
+%% from streaming / streaming_once, which only go to connected once the async
+%% body is done (finish_async_streaming/1) (#1087).
 should_auto_release(receiving) -> true;
+should_auto_release(streaming) -> true;
+should_auto_release(streaming_once) -> true;
 should_auto_release(_) -> false.
 
 %% @private Keepalive timer of an HTTP/1.1 conn idle in its pool.

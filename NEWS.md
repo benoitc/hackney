@@ -1,5 +1,18 @@
 # NEWS
 
+Unreleased
+----------
+
+### Fixed
+
+- HTTP/1.1: a pooled connection did not go back to its pool after an
+  `async` or `{async, once}` response with a body, even once the caller
+  got `done`. Each async request opened a new connection, and the old one
+  kept its `max_per_host` slot until it closed on its idle timeout, so a
+  burst of async requests could fail with `{error, checkout_timeout}`.
+  The connection now goes back to the pool when the body is done, as
+  after a sync request.
+
 4.15.0 - 2026-12-18
 -------------------
 
