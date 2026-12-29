@@ -18,6 +18,9 @@ Unreleased
   streamed upload, or a second close of a connection from
   `hackney:connect/4`. Such a late close now does nothing. You do not need to
   call `hackney:close/1` after `done`.
+- An idle pooled connection that was too slow to answer when the pool wanted
+  to reuse it was dropped from the pool but not closed. It stayed open, with
+  nobody using it, until the server closed it. It is now closed.
 
 4.15.0 - 2026-12-18
 -------------------
