@@ -243,6 +243,11 @@ Scope:
     handshake; requests are sent at 1-RTT since they arrive after connect.
   - On 0-RTT rejection, the one-shot path retries once at 1-RTT and the cached
     ticket is dropped.
+  - A ticket is used only with the same server verification as the connection
+    it came from: one obtained with `insecure`, or checked against other CAs,
+    gives a full handshake on a connection that verifies the server.
+  - Once the server's certificate has expired, or seven days after it was last
+    checked, the next connection does a full handshake and checks it again.
 
 For callers managing tickets directly, `hackney_h3` exposes
 `wait_session_ticket/2`, `get_session_ticket/1` and `early_data_accepted/1`.

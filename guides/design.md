@@ -76,6 +76,8 @@ MonitorRef = monitor(process, Owner),
 {'DOWN', MonitorRef, process, Owner, _} -> terminate
 ```
 
+When a pooled HTTP/1.1 connection goes back to its pool, the pool becomes its owner. A caller can still hold the connection's pid, so the connection remembers the last 32 processes that had it and are done with it, and ignores `hackney:close/1` from them until they use it again. Without this, a late close would end the next caller's request. A close from any other process still stops the request in progress.
+
 ## Connection Pool (hackney_pool)
 
 The pool keeps three kinds of connection, and treats them differently:
