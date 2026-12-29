@@ -10,6 +10,8 @@
 %%%   body_size      :: integer()   (default 14000)
 %%%   frame_count    :: integer()   (default 1)   split body into N DATA frames
 %%%   inter_frame_ms :: integer()   (default 0)
+%%%   background_body :: boolean()  (default false) send the body from another
+%%%                   process, so client frames are read between its frames
 %%%   server_settings:: [{atom(),int()}] sent in the initial SETTINGS
 %%%   quirk          :: none | settings | {settings, [{atom(),int()}]}
 %%%                   | ping | window_update
@@ -222,7 +224,12 @@ respond(Sock, StreamId, EncCtx, ReqCount, Knobs) ->
          {<<"content-type">>, <<"application/json">>}], EncCtx),
     send(Sock, h2_frame:headers(StreamId, HBlock, false)),
     maybe_quirk(Sock, mid, ReqCount, Knobs),
-    send_body(Sock, StreamId, Body, FrameCount, DelayMs),
+    case maps:get(background_body, Knobs, false) of
+        true ->
+            spawn(fun() -> send_body(Sock, StreamId, Body, FrameCount, DelayMs) end);
+        false ->
+            send_body(Sock, StreamId, Body, FrameCount, DelayMs)
+    end,
     maybe_quirk(Sock, after_resp, ReqCount, Knobs),
     EncCtx2.
 
