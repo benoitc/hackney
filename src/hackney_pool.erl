@@ -1095,7 +1095,12 @@ find_available(Key, Available) ->
                             stop_conn(Pid),
                             find_available(Key, Available2)
                     catch
-                        _:_ -> find_available(Key, Available2)
+                        _:_ ->
+                            %% No answer in time. A late is_ready cancels the
+                            %% conn's keepalive timer, so left alone it would
+                            %% never close: stop it.
+                            stop_conn(Pid),
+                            find_available(Key, Available2)
                     end;
                 false ->
                     find_available(Key, Available2)
@@ -1340,10 +1345,17 @@ checkin_poolable(_TcpKey, Info) ->
 %% gen_server, so it must not raise: the conn answered `is_ready' a moment ago
 %% but can be gone or wedged by now, and either would take the pool down. Any
 %% failure means the conn is unusable; every caller already dials a fresh one
-%% on `{error, _}'.
+%% on `{error, _}'. The conn is no longer in `available', so stop it here: one
+%% that was only slow would otherwise live on with nobody using it.
 set_owner(Pid, Owner) ->
-    try hackney_conn:set_owner(Pid, Owner, ?PROBE_TIMEOUT)
-    catch _:_ -> {error, set_owner_failed}
+    Result = try hackney_conn:set_owner(Pid, Owner, ?PROBE_TIMEOUT)
+             catch _:_ -> {error, set_owner_failed}
+             end,
+    case Result of
+        ok -> ok;
+        {error, _} = Error ->
+            stop_conn(Pid),
+            Error
     end.
 
 %% @private Fetch the conn's checkin flags, or `error' if the call fails (the
