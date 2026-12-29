@@ -3,8 +3,34 @@
 Unreleased
 ----------
 
+### Changed
+
+- quic 3.5.0, h2 0.21.1 and webtransport 0.5.17.
+- HTTP/3: a certificate you pass in `cacerts` or `cacertfile` is accepted as
+  the issuer of a server certificate only when it is a CA certificate
+  (RFC 5280 section 4.2.1.9). A pinned server certificate still works for
+  that server itself.
+- HTTP/3: a resumed connection does a full handshake, which checks the
+  server's certificate again, once that certificate has expired or seven days
+  after the last check (RFC 9846 section 4.7.1).
+
 ### Fixed
 
+- HTTP/3: a session ticket from a connection that did not verify the server,
+  or checked it against other CAs, is no longer used to resume a connection
+  that verifies it.
+- HTTP/3: with `insecure`, the server must still prove it holds the key of the
+  certificate it presents. Only the chain and host name checks are skipped
+  (RFC 9846 section 4.5.2).
+- HTTP/3: a server whose CA changed its key is accepted when both CA
+  certificates are in your `cacerts`. Only the first one was tried.
+- HTTP/3: requests recover sooner after several packets are lost in a row
+  (RFC 9002 section 6.2.4).
+- HTTP/2: requests failed with `COMPRESSION_ERROR` on servers, proxies and
+  CDNs that change the header table size, for example by setting it to zero
+  (RFC 7541 sections 4.2 and 6.3).
+- HTTP/2: cancelling a download could close the whole connection, and the
+  other requests on it, when much of the response was already on its way.
 - HTTP/1.1: a pooled connection did not go back to its pool after an
   `async` or `{async, once}` response with a body, even once the caller
   got `done`. Each async request opened a new connection, and the old one
