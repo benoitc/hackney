@@ -49,26 +49,33 @@ t_once_pull_pacing() ->
     end.
 
 %% Manual flow control on the wire: the client must not open the stream
-%% window before the consumer pulls, and must open it (consume/3) after.
+%% window before the consumer pulls, and must open it (consume/3) after. The
+%% server holds back its last frame meanwhile: once it has ended the stream
+%% no update is due, since no more data can come.
 %% Notifications go to a collector process, never to the shared eunit
 %% process, so nothing leaks into later tests' mailboxes.
 t_once_backpressure_wire() ->
     Collector = repro_h2_raw_server:start_collector(),
     {Srv, Ref} = start_and_request(once, #{
         body_size => ?BODY_SIZE,
-        frame_count => ?FRAME_COUNT,
+        frame_count => 2,
+        inter_frame_ms => 1500,
+        background_body => true,
         notify => Collector
     }),
     try
         ok = recv_status_headers(Ref),
         no_message_within(Ref, 300),
         ?assertEqual([], stream_window_updates(Collector)),
-        _Chunks = pull_all(Ref, []),
-        %% consume/3 acknowledged the delivered bytes: stream-level
-        %% WINDOW_UPDATEs totalling the body size reach the server.
-        WUs = await_stream_window_updates(Collector, ?WIRE_SIZE, 20),
-        ?assert(length(WUs) >= 1),
-        ?assertEqual(?WIRE_SIZE, lists:sum([Inc || {_Sid, Inc} <- WUs]))
+        ok = hackney:stream_next(Ref),
+        Chunk = recv_chunk(Ref),
+        %% consume/3 acknowledged the delivered bytes, and only those.
+        Size = byte_size(Chunk),
+        ?assert(Size < ?WIRE_SIZE),
+        WUs = await_stream_window_updates(Collector, Size, 10),
+        ?assertEqual(Size, lists:sum([Inc || {_Sid, Inc} <- WUs])),
+        Rest = pull_all(Ref, []),
+        ?assertEqual(?WIRE_SIZE, Size + iolist_size(Rest))
     after
         repro_h2_raw_server:stop(element(1, Srv)),
         repro_h2_raw_server:stop_collector(Collector)
