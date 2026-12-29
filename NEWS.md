@@ -8,8 +8,8 @@
 - quic 3.5.0, h2 0.21.1 and webtransport 0.5.17.
 - HTTP/3: a certificate you pass in `cacerts` or `cacertfile` is accepted as
   the issuer of a server certificate only when it is a CA certificate
-  (RFC 5280 section 4.2.1.9). A pinned server certificate still works for
-  that server itself.
+  (RFC 5280 section 4.2.1.9). Trusting a server's own self-signed
+  certificate this way still works.
 - HTTP/3: a resumed connection does a full handshake, which checks the
   server's certificate again, once that certificate has expired or seven days
   after the last check (RFC 9846 section 4.7.1).
