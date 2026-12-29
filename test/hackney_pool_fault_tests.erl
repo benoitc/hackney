@@ -72,9 +72,29 @@ pool_fault_test_() ->
                fun t_crash_mid_request/1),
       scenario("a connection killed while checked out does not crash the pool",
                fun t_kill_checked_out_connection/1),
+      scenario("an idle conn that answers a checkout too late is stopped", 30,
+               fun t_slow_idle_conn_is_stopped/1),
       scenario("a fault storm never takes the pool down", 60,
                fun t_fault_storm/1)
       ]}}.
+
+%% The pool gives up on an idle conn that does not answer in time and serves
+%% the checkout with another one. The first must not live on once it runs
+%% again: nobody would use it, and the late probe had cancelled its keepalive
+%% timer.
+t_slow_idle_conn_is_stopped(_Baseline) ->
+    {ok, PoolInfo, Conn} = checkout([]),
+    ok = hackney_pool:checkin(PoolInfo, Conn),
+    wait_until(fun() ->
+        proplists:get_value(free_count, hackney_pool:get_stats(?POOL)) =:= 1
+    end, 2000),
+    ok = sys:suspend(Conn),
+    {ok, PoolInfo2, Conn2} = checkout([]),
+    ?assertNotEqual(Conn, Conn2),
+    _ = (try sys:resume(Conn) catch _:_ -> ok end),
+    %% Longer than the 2 s keepalive timeout.
+    wait_until(fun() -> not is_process_alive(Conn) end, 4000),
+    ok = hackney_pool:checkin(PoolInfo2, Conn2).
 
 %% Each scenario runs against the connection count it started with: other
 %% suites in the same VM leave connections running, so "no connection leaked"
