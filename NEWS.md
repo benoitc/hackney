@@ -1,5 +1,30 @@
 # NEWS
 
+Unreleased
+----------
+
+### Changed
+
+- quic 3.6.0, h2 0.22.0 and webtransport 0.5.18.
+- HTTP/3 and WebTransport over HTTP/3: packets that do not come from the
+  address hackney connected to, or from the server's preferred address, are
+  now ignored (RFC 9000 section 9). A server that listens on all the addresses
+  of a host and answers from another one than you connected to can no longer
+  be reached. Bind that server to the address its clients use.
+
+### Fixed
+
+- HTTP/3: a large upload to a server that reads slowly could stop for good,
+  although the server was ready to receive more (RFC 9000 section 4.1).
+- HTTP/3: when a server refused the early data of a resumed connection, for
+  example after a restart, requests on that connection could fail with
+  `unknown_stream` (RFC 9001 section 4.6.2).
+- HTTP/2: a connection closed because of a protocol error could stay open for
+  five more seconds after the server had closed its side.
+- WebTransport over HTTP/3: a long-lived connection whose server reset streams
+  could be closed with a flow control error while nothing was waiting to be
+  read.
+
 4.15.1 - 2026-12-29
 -------------------
 
