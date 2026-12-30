@@ -568,6 +568,11 @@ UDP may be blocked by firewalls. Try:
 2. Check if other HTTP/3 sites work (e.g., cloudflare.com)
 3. Check firewall/network settings for UDP port 443
 
+If only one server times out, and it listens on all the addresses of a host
+with several, it may answer from another address than the one you connected to.
+hackney ignores such packets (RFC 9000 section 9). Bind the server to the
+address its clients use.
+
 ## Next Steps
 
 - [HTTP/2 Guide](http2_guide.md) - HTTP/2 features
