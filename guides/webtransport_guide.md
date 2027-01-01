@@ -117,7 +117,8 @@ ok = hackney:wt_send_datagram(Conn, <<"ping">>).
 ```
 
 Over HTTP/3, datagrams are also dropped when the server sends them faster than
-they can be processed. Use a stream for data you cannot lose.
+they can be processed (and on the server side when a connection receives events
+faster than its handler processes them). Use a stream for data you cannot lose.
 
 ## Multiplexed Streams
 

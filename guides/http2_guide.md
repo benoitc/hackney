@@ -399,6 +399,9 @@ HTTP/2 has built-in flow control to prevent fast senders from overwhelming slow 
 - Sends WINDOW_UPDATE frames as data is consumed
 - Respects server's flow control windows when sending
 
+A connection may hold up to about 256 KB of received data waiting to be
+processed before backpressure pauses further reads from the TLS socket.
+
 No configuration is needed for most use cases.
 
 ### Sending Large Bodies
