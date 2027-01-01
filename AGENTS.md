@@ -144,7 +144,7 @@ maintainer publishes to Hex.
 
 The specs hackney implements, at the version the code follows. Where a newer
 one exists it is listed under [Pending updates](#pending-updates).
-Last checked: 2026-12-30.
+Last checked: 2027-01-01.
 
 ### HTTP
 
@@ -222,7 +222,7 @@ citations and the table, with no NEWS.md entry.
 | RFC 7230, RFC 7231 (cited in `hackney`, `hackney_conn`, `hackney_keepalive`, `hackney_altsvc`) | RFC 9110, RFC 9112 (2022) | The code follows the current rules; the comments still cite the obsoleted RFCs. Citations to renumber. |
 | RFC 2109 (cited in `hackney_cookie`, `hackney_date`) | RFC 6265 | Citations to check against RFC 6265 before renumbering. |
 | RFC 9112 | RFC 9931 (March 2026) updates RFC 9112 | Security considerations for sending data before an `Upgrade` or `CONNECT` succeeds. Not yet checked against `hackney_http_connect` and the WebSocket handshake. |
-| RFC 6265 cookies | draft-ietf-httpbis-rfc6265bis-22 (in IESG evaluation) | Adds `SameSite`, cookie prefixes, and changes the parsing algorithm. Not diffed yet (step 2). |
+| RFC 6265 cookies | RFC 10025 (December 2026) obsoletes RFC 6265 | Adds `SameSite` and cookie prefixes, limits the size and lifetime of a cookie, and changes the parsing algorithm (nameless cookies, control characters). Changes are listed in its Appendix A. Not diffed yet (step 2). |
 | RFC 8305 Happy Eyeballs v2 | draft-ietf-happy-happyeyeballs-v3-06 | Adds SVCB/HTTPS records and grouping by ALPN. Not diffed yet (step 2). |
 
 A newer version found later goes in this table, with what is known to differ,

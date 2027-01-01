@@ -1,5 +1,29 @@
 # NEWS
 
+4.15.3 - 2027-01-01
+-------------------
+
+### Changed
+
+- quic 3.6.2, h2 0.23.0 and webtransport 0.5.19.
+- WebTransport over HTTP/3: when a server sends datagrams faster than they can
+  be processed, the excess is dropped. Before, they piled up in memory without
+  a limit. Datagrams are unreliable, so your code must already accept losing
+  some; streams are not affected.
+
+### Fixed
+
+- HTTP/3: a connection could be closed when the network delivered a late copy
+  of a packet in which the server gave a new connection ID. The copy is now
+  ignored (RFC 9000 section 19.15).
+- HTTP/3: a very long upload could go past the limit on how much may be
+  encrypted with one key when the server never confirmed a key update. The
+  connection is now closed before that (RFC 9001 section 6.6).
+- HTTP/3: when a server asks its clients to move to another address, the
+  connection no longer moves there under a connection ID that the server has
+  retired (RFC 9000 section 5.1.2), and packets from that address are ignored
+  until hackney has probed it (RFC 9000 section 9.6).
+
 4.15.2 - 2026-12-30
 -------------------
 
