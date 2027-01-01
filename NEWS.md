@@ -1,5 +1,18 @@
 # NEWS
 
+4.15.4 - 2027-01-01
+-------------------
+
+### Changed
+
+- quic 3.7.0, h2 0.24.0 and webtransport 0.5.20.
+- HTTP/2 and WebTransport over HTTP/2: reading from a connection costs less.
+  A connection can now have up to about 256 KB received and not yet processed,
+  instead of 16 KB.
+- If you also use `quic` for Erlang distribution in the same node, upgrade all
+  nodes of the cluster together: nodes on `quic` 3.7.0 and earlier versions
+  cannot connect to each other.
+
 4.15.3 - 2027-01-01
 -------------------
 
