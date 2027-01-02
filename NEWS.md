@@ -1,5 +1,17 @@
 # NEWS
 
+4.15.5 - 2027-01-02
+-------------------
+
+### Changed
+
+- quic 3.7.1 and webtransport 0.5.21.
+- If you also use `quic` for Erlang distribution in the same node, a cluster
+  on `quic` 3.6.2 or earlier can now upgrade one node at a time by setting
+  `handshake_framing` to `legacy_compat`, instead of upgrading all nodes
+  together. With the default `framed` setting, an unframed peer on 3.6.2 or
+  earlier is now rejected right away instead of timing out.
+
 4.15.4 - 2027-01-01
 -------------------
 
