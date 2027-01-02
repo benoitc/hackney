@@ -144,7 +144,7 @@ maintainer publishes to Hex.
 
 The specs hackney implements, at the version the code follows. Where a newer
 one exists it is listed under [Pending updates](#pending-updates).
-Last checked: 2027-01-01.
+Last checked: 2027-01-02.
 
 ### HTTP
 
